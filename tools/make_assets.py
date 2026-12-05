@@ -1,11 +1,12 @@
 """يولّد أيقونة التطبيق (SVG وPNG وICO) وملفات SVG لأيقونات الواجهة داخل assets/.
 
 التشغيل:  py -3.14 tools/make_assets.py
+لأيقونة 256 فما فوق بشكل مجسّم، شغّل قبلها:  blender.exe -b --factory-startup -P assets/blender/icon.py
 """
 import os
 import sys
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -49,6 +50,17 @@ def draw_master(bold=False):
     return img
 
 
+def shadowed(layer, size):
+    """رسم Blender العمودي مصغّرًا قليلًا مع ظل ناعم تحته (للمقاسات 256 فما فوق)."""
+    icon = layer.resize((round(size * 0.9),) * 2, Image.LANCZOS)
+    x, y = (size - icon.width) // 2, round(size * 0.03)
+    shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    shadow.paste((0, 0, 0, 255), (x, y + round(size * 0.03)), icon.getchannel("A").point(lambda a: a * 0.5))
+    out = shadow.filter(ImageFilter.GaussianBlur(size * 0.02))
+    out.alpha_composite(icon, (x, y))
+    return out
+
+
 def app_icon_svg():
     def pts(p):
         return " ".join(f"{x},{y}" for x, y in p)
@@ -77,6 +89,12 @@ def main():
     sizes = [16, 32, 48, 64, 128, 256, 512, 1024]
     bold = draw_master(bold=True)
     frames = {s: (bold if s <= 32 else master).resize((s, s), Image.LANCZOS) for s in sorted(set(sizes) | {24})}
+    # المقاسات الكبيرة من رسم Blender إن وُجد (assets/blender/icon.py)، والصغيرة تبقى مسطحة لتُقرأ بوضوح
+    layer = os.path.join(ASSETS, "blender", "icon-layer.png")
+    if os.path.exists(layer):
+        layer = Image.open(layer).convert("RGBA")
+        for s in (256, 512, 1024):
+            frames[s] = shadowed(layer, s)
     for s in sizes:
         frames[s].save(os.path.join(ASSETS, f"app_icon_{s}.png"))
     ico_sizes = (16, 24, 32, 48, 64, 128, 256)

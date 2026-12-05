@@ -20,7 +20,7 @@ import pystray
 import ui_icons
 import translator
 
-APP_VERSION = "2.4.0"  # يطابق version_info.txt
+APP_VERSION = "2.4.1"  # يطابق version_info.txt
 
 # يجب أن يسبق إنشاء أي نافذة Tk، حتى تتطابق إحداثيات الواجهة مع إحداثيات الالتقاط
 try:

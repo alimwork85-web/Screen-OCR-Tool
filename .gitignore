@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 build/
 dist/
+# صور Blender الوسيطة (assets/blender/*.py يعيد توليدها)
+assets/blender/*.png
