@@ -1,11 +1,11 @@
 <div align="center">
 
-<img src="docs/banner.svg" alt="OCR Tool 2.4.1" width="100%">
+<img src="docs/banner.svg" alt="OCR Tool" width="100%">
 
-![version](https://img.shields.io/badge/version-2.4.1-E5352B)
-![platform](https://img.shields.io/badge/platform-Windows-0F0F0F)
-![python](https://img.shields.io/badge/python-3.14-3776AB)
-![ocr](https://img.shields.io/badge/OCR-Tesseract%205-0F0F0F)
+![version](https://img.shields.io/badge/version-3.0.0-E5352B)
+![platform](https://img.shields.io/badge/platform-Windows%2011-0F0F0F)
+![rust](https://img.shields.io/badge/Rust-Tauri%202-B7410E)
+![ocr](https://img.shields.io/badge/OCR-Windows%20OCR-0F0F0F)
 ![languages](https://img.shields.io/badge/languages-Arabic%20%7C%20English-0F0F0F)
 ![translate](https://img.shields.io/badge/translate-Google%20%7C%20Ollama-6B4FBB)
 ![developer](https://img.shields.io/badge/developer-Ali%20Alhumedi-0F0F0F)
@@ -26,147 +26,142 @@
 
 Handy for text inside images, scanned PDFs, videos, apps that don't let you select text, or screenshots.
 
-Recognition runs **locally on your machine** through the Tesseract engine. Text goes online only when you press **Translate** (to Google); without a connection it is translated locally with [Ollama](https://ollama.com) if installed.
+Version 3 is a rewrite in Rust: one EXE file with no folder to unpack. Recognition runs **locally on your machine** with the OCR engine built into Windows. Text goes online only when you press **Translate** (to Google); without a connection it is translated locally with [Ollama](https://ollama.com) if installed.
 
 <h2><img src="docs/headings/h2-shots-en.svg" alt="Screenshots" width="100%"></h2>
 
 <p align="center">
-  <img src="docs/screenshots/ui-en-light.png" alt="English UI - light theme" width="48%">
-  <img src="docs/screenshots/ui-en-dark.png" alt="English UI - dark theme" width="48%">
+  <img src="docs/screenshots/v3-en-light.png" alt="English UI - light theme" width="48%">
+  <img src="docs/screenshots/v3-en-dark.png" alt="English UI - dark theme" width="48%">
 </p>
-
-<p align="center"><img src="docs/screenshots/ui-dark-warning.png" alt="Warning state: no text found (Arabic UI, dark theme)" width="48%"></p>
 
 <h2><img src="docs/headings/h2-features-en.svg" alt="Features" width="100%"></h2>
 
 | Feature | Details |
 |---|---|
 | ⚡ **Global hotkey** | `Ctrl+Shift+X` works from any app and can be changed with the **Change** button beside it; `Esc` cancels |
-| 🖥️ **All monitors** | The selection overlay spans every connected display, including ones placed left of the primary |
-| 🔤 **Arabic and English** | Pick the reading language: Arabic + English, Arabic only, or English only (a single language is faster and more accurate) |
+| 🖥️ **All monitors** | The selection overlay covers every connected display, including ones placed left of or above the primary |
 | 📋 **Auto copy** | Extracted text goes to the clipboard as soon as it is ready |
-| 🌐 **Translate** | The **Translate** button translates the text (Arabic to English, anything else to Arabic) with Google, or locally with Ollama (`gemma3:4b` or the first available model) when offline. The translation appears beside the text and is copied |
+| 🏷️ **Result card** | When the window is closed, a small card appears by the selected area to confirm the copy, with buttons to translate or open the window, then hides by itself |
+| 🔤 **Mixed Arabic and English** | Each line keeps the right word order when it mixes Arabic with English words or numbers |
+| 🌐 **Translate** | The **Translate** button translates the text (Arabic to English, anything else to Arabic) with Google, or locally with Ollama when offline. The translation appears beside the text and is copied |
 | 🔎 **Search** | The **Search** button opens a Google search for the extracted text in your browser |
-| ✨ **Selection menu** | Highlight a word or part of the text and three buttons appear right away: Copy, Translate, Search, acting on the highlighted part only |
-| 🖼️ **Read from clipboard** | Read the text of a copied image (or an image file copied in Explorer) without selecting the screen, from a button in the window or the tray menu |
-| 🔁 **Read last region** | After selecting an area once, `Ctrl+Shift+Z` or **Read last region** in the tray menu reads the same area again without selecting, and it is kept after a restart |
-| 🕘 **Results history** | Every result is saved on your machine (`%APPDATA%\OCR_Tool\history.json`) and kept after closing; click one to view and copy it again. Nothing is removed until you press **Clear history** |
-| 🔔 **Runs in the background** | Starts hidden in the notification area (the hidden-icons tray by the clock): no window, no taskbar button. The close button (X) hides it instead of quitting |
-| 🚀 **Start with Windows** | Starts in the notification area automatically after you sign in to Windows; turn it on or off from the checkbox in the window (built app) |
-| 🌗 **Light and dark theme** | Follows the Windows setting and switches live, no restart |
-| 🧠 **Smarter reading** | Large text is downscaled automatically and the best result is kept; retries in another mode if nothing is found |
-| 💾 **Remembers your settings** | The interface language, the reading language and the rows you collapsed with the arrows stay as you left them between runs |
-| 1️⃣ **Single instance** | Launching the app again shows the window of the running copy instead of starting another one |
-| 🎨 **Arabic-first UI** | Right-to-left layout with the bundled Tajawal font and Western digits (0-9) |
-| 🔁 **Arabic or English UI** | The **English** button switches the interface to a left-to-right English layout (the **العربية** button switches back); the app restarts itself and remembers your choice |
-| 📐 **Display scaling** | Handles display scaling (tested at 150%) |
+| ✨ **Selection menu** | Highlight part of the text and three buttons appear: Copy, Translate, Search, acting on the highlighted part only |
+| 🤖 **Accurate read (AI)** | Optional: re-reads the last image with a local Ollama vision model, when one is installed |
+| 🖼️ **Read from clipboard** | Read the text of a copied image (or an image file copied in Explorer) from a button in the window or the tray menu |
+| 🔁 **Read last region** | `Ctrl+Shift+Z` or **Read last region** in the tray menu reads the last selected area again, and it is kept after a restart |
+| 🕘 **Results history** | Every result is saved on your machine (`%APPDATA%\OCR_Tool\history.json`); click one to view and copy it again. Nothing is removed until you press **Clear history** and confirm |
+| 🔔 **Runs in the background** | Lives in the notification area. The window opens from the tray icon or by running the EXE again, and closing it (X) only hides it |
+| 🚀 **Start with Windows** | A checkbox in the window starts the app after you sign in to Windows |
+| 🌗 **Light and dark theme** | Follows the Windows setting |
+| ⬆️ **Upgrades from 2.4.1** | Reads and writes the same `settings.json` and `history.json`, so nothing is lost. Saves are atomic, and a damaged file is set aside as `.broken` instead of being overwritten |
+| 🎨 **Arabic-first UI** | Arabic or English interface, right-to-left layout, the bundled Tajawal font, and Western digits (0-9) |
 
 <h2><img src="docs/headings/h2-how-en.svg" alt="How it works" width="100%"></h2>
 
 ```mermaid
 flowchart LR
-    A["Ctrl+Shift+X<br/>or tray icon"] --> B["Transparent overlay<br/>on all monitors"]
+    A["Ctrl+Shift+X<br/>or tray icon"] --> B["Selection overlay<br/>on all monitors"]
     B --> C["Drag to select<br/>a region"]
-    C --> D["Capture image"]
-    D --> E["Tesseract OCR<br/>on your PC"]
-    E --> F["Clipboard<br/>+ history + notification"]
+    C --> D["Windows OCR<br/>on your PC"]
+    D --> E["Clipboard<br/>+ history + result card"]
 ```
+
+The background part (tray, hotkeys, overlay, OCR) is plain Win32 and does not load a browser engine. The window is a separate WebView2 process that starts when you open it and exits 60 seconds after you close it.
 
 <h2><img src="docs/headings/h2-usage-en.svg" alt="Usage" width="100%"></h2>
 
-1. Launch the app. It disappears right away and settles in the notification area (you may need the `^` arrow to see hidden icons). A small notification confirms it is ready.
+1. Run `OCR-Tool-3.0.0-windows.exe`. It settles in the notification area (you may need the `^` arrow to see hidden icons).
 2. Press `Ctrl+Shift+X` from any app.
 3. Drag to select the area containing the text. Press `Esc` to cancel.
-4. Wait a moment, then paste (`Ctrl+V`) anywhere. The text is on your clipboard.
-5. To open the window (history, language choice): click the tray icon, or choose **فتح النافذة** (Open window) from its menu.
-   - To translate or search: press **ترجمة** (Translate) or **بحث** (Search), or highlight part of the text to act on that part only.
-   - To read a copied image: press **قراءة صورة من الحافظة** (Read image from clipboard).
-6. To quit completely: tray icon menu, then **خروج** (Exit).
-
-> ⏳ **Note:** the first launch of a freshly built EXE can take several seconds before the hotkey becomes active. Wait for the "running in the background" notification.
+4. Paste (`Ctrl+V`) anywhere. The text is on your clipboard.
+5. To open the window (history, translation, settings): click the tray icon, choose **Open window** from its menu, or run the EXE again.
+6. To quit completely: tray icon menu, then **Exit**.
 
 <h2><img src="docs/headings/h2-requirements-en.svg" alt="Requirements" width="100%"></h2>
 
-- **Windows** (tested on Windows 11).
-- **[Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki)** is bundled in the `tesseract` folder with the **`ara`** and **`eng`** language packs, so nothing needs to be installed. When running from source, `vendor/tesseract` is used if present; otherwise `C:\Program Files\Tesseract-OCR` or `PATH`.
-- **Optional:** [Ollama](https://ollama.com) with a model such as `gemma3:4b` (`ollama pull gemma3:4b`) for offline translation.
+- **Windows 11** (tested on Windows 11 Pro). The window uses WebView2, which ships with Windows 11.
+- **Arabic reading** needs the Windows Arabic OCR language pack. If it is missing, the window shows a bar with an **Install Arabic reading** button (it asks for administrator approval). If [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) is installed in `C:\Program Files\Tesseract-OCR`, it is used for Arabic until then.
+- **Optional:** [Ollama](https://ollama.com) for offline translation (e.g. `ollama pull gemma3:4b`) and a vision model (e.g. `qwen2.5vl`) for the accurate read.
 
 <h2><img src="docs/headings/h2-running-en.svg" alt="Running" width="100%"></h2>
 
 <h3><img src="docs/headings/h3-prebuilt-en.svg" alt="Option 1: the prebuilt app" width="100%"></h3>
 
-(no Python needed)
-download `OCR-Tool-2.4.1-windows.zip` from the [releases page](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest), extract it to any folder, and run `ocr_tool.exe` inside it. (Tesseract is bundled, nothing to install.)
-
-<h3><img src="docs/headings/h3-source-en.svg" alt="Option 2: from source" width="100%"></h3>
-
-```bash
-py -3.14 -m pip install -r requirements.txt
-py -3.14 ocr_tool.py
-```
+Download `OCR-Tool-3.0.0-windows.exe` from the [releases page](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest), put it in any folder, and run it. Nothing to install or unpack.
 
 <h3><img src="docs/headings/h3-build-en.svg" alt="Build the EXE yourself" width="100%"></h3>
 
-```bash
-py -3.14 -m PyInstaller --noconfirm ocr_tool.spec
-```
-
-The `vendor/tesseract` folder is tracked in the repository (~72MB), so no local Tesseract is needed. To regenerate it after updating Tesseract on your machine:
+Needs [Rust](https://rustup.rs) (stable, MSVC toolchain):
 
 ```bash
-py -3.14 tools/prepare_tesseract.py
+cd v3/core
+cargo build --release
 ```
 
-Output: the `dist/ocr_tool/` folder containing `ocr_tool.exe` (carries version 2.4.1 and the app icon, with fonts and icons bundled). It is built as a folder rather than a single file so it does not unpack into Temp on every launch and leave leftovers behind; move the whole folder, not just the EXE.
+Output: `v3/core/target/release/ocr_core.exe`.
 
 **Run the tests:**
 
 ```bash
-py -3.14 -m pip install pytest
-py -3.14 -m pytest
-```
-
-**Regenerate the icons:**
-
-```bash
-py -3.14 tools/make_assets.py
+cd v3/core
+cargo test
 ```
 
 <h2><img src="docs/headings/h2-layout-en.svg" alt="Project layout" width="100%"></h2>
 
 ```
-ocr_tool.py          main program (UI, selection, OCR, tray)
-ui_icons.py          UI icons (one source for UI images and SVG files)
-translator.py        translation: Google first, then local Ollama
-tests/               pytest tests for the OCR pipeline
-tools/make_assets.py app icon and SVG generator
-assets/              icons (SVG/PNG/ICO) and fonts
-docs/                banner and screenshots
-ocr_tool.spec        PyInstaller build settings
-version_info.txt     EXE version metadata (2.4.1)
-requirements.txt     Python packages
+v3/core/src/main.rs        background core: tray, hotkeys, capture flow, history
+v3/core/src/overlay.rs     selection overlay (Direct2D + DirectComposition, per monitor)
+v3/core/src/pill.rs        floating result card
+v3/core/src/ocr.rs         Windows OCR, line ordering for mixed Arabic/English, Tesseract fallback
+v3/core/src/translate.rs   translation: Google first, then local Ollama
+v3/core/src/ai.rs          accurate read with a local Ollama vision model
+v3/core/src/window.rs      the window process (Tauri 2 + WebView2)
+v3/core/ui/                the window's page (HTML, CSS, JS) and the Tajawal font
+ocr_tool.py                version 2.4.1 (Python), kept for reference
 ```
 
 <h2><img src="docs/headings/h2-trouble-en.svg" alt="Troubleshooting" width="100%"></h2>
 
 | Problem | Fix |
 |---|---|
-| "bundled Tesseract was not found" message | The build files are incomplete, extract the full archive again (the `tesseract` folder is required) |
-| No window after launch | Expected. Look for the icon in the notification area (the `^` arrow) |
-| Hotkey does not respond | Wait a few seconds after launch. It may not work over windows running as Administrator |
-| Arabic text is inaccurate | Choose "Arabic only" for Arabic text, and select a clearer, slightly larger area |
-| Windows or antivirus warns on launch | The file is not code-signed, so SmartScreen may warn ("More info", then "Run anyway"). You can verify it by comparing the SHA-256 hash on the release page, or build it yourself from source |
-| Translation does not work | It needs an internet connection, or Ollama running with a model (e.g. `ollama pull gemma3:4b`). The first local translation can take about 15 seconds while the model loads |
-| "language data missing" message | Extract the full archive again; the language packs are bundled in `tesseract\tessdata` |
+| No window after launch | Expected. Look for the icon in the notification area (the `^` arrow), or run the EXE again |
+| Hotkey does not respond | Another app may hold the same shortcut; change it with the **Change** button. It may not work over windows running as Administrator |
+| Arabic text is not read | Install Arabic reading from the bar in the window, then try again |
+| Windows or antivirus warns on launch | The file is not code-signed, so SmartScreen may warn ("More info", then "Run anyway"). You can verify it by comparing the SHA-256 hash on the release page, or build it yourself |
+| Translation does not work | It needs an internet connection, or Ollama running with a model. The first local translation can take a while as the model loads |
 
 <h2><img src="docs/headings/h2-limits-en.svg" alt="Known limitations" width="100%"></h2>
 
-- Windows only.
-- Arabic accuracy depends on image quality and font, and on the Tesseract engine.
-- Punctuation in lines that mix Arabic and English may look misplaced inside the text boxes (a Tkinter limit), but the copied text is correct.
+- Windows only, tested on Windows 11 with one monitor at 150% scaling. Multi-monitor handling is covered by unit tests, not yet by a real multi-monitor setup.
+- Arabic accuracy depends on image quality and font, and on the Windows OCR engine.
+- The selection overlay is drawn by the CPU (WARP) instead of the graphics card, to keep the graphics driver out of memory; while dragging, the background process used 20 to 28% of one CPU core on a 1920×1200 screen. Larger screens have not been measured.
 - Google translation sends the text online, and only when you press Translate.
 
+**Measured** (release build, Windows 11 Pro, 1920×1200 at 150%):
+
+| What | Result |
+|---|---|
+| EXE size | 3,592,192 bytes (3.43 MiB) |
+| Start until the background part is ready | 41.2 ms (median of 5 runs) |
+| Background process, idle | 2.8 MB private memory (17.0 MB working set) |
+| Background process, after 3 reads | 10.0 MB private memory (44.0 MB working set) |
+| Window open | window process 6.6 MB private + WebView2 processes |
+| 70 s after closing the window | the window process and WebView2 have exited |
+
 <h2><img src="docs/headings/h2-new-en.svg" alt="What's new" width="100%"></h2>
+
+## What's new in 3.0.0
+
+- **Rewritten in Rust:** one EXE of about 3.4 MiB instead of a folder with Python and Tesseract; the background part starts in about 42 ms.
+- **Windows OCR:** reading uses the engine built into Windows, with correct word order in lines that mix Arabic and English.
+- **Result card** by the selected area when the window is closed, with Translate and Open window buttons.
+- **Accurate read (AI)** with a local Ollama vision model (optional).
+- **Clear history** asks for confirmation inside the window; a damaged settings or history file is set aside as `.broken`.
+- Settings and history from 2.4.1 carry over as they are.
+
+<p align="center"><img src="https://raw.githubusercontent.com/alimwork85-web/Screen-OCR-Tool/main/docs/perf-v3.svg" alt="Download size: 70.9 MB in 2.4.1 vs 3.6 MB in 3.0.0" width="80%"></p>
 
 ## What's new in 2.4.1
 
@@ -252,7 +247,7 @@ requirements.txt     Python packages
 
 <h2><img src="docs/headings/h2-credits-en.svg" alt="Credits" width="100%"></h2>
 
-[Tesseract OCR](https://github.com/tesseract-ocr/tesseract) · [Pillow](https://python-pillow.org/) · [pytesseract](https://github.com/madmaze/pytesseract) · [keyboard](https://github.com/boppreh/keyboard) · [pystray](https://github.com/moses-palmer/pystray) · [PyInstaller](https://pyinstaller.org/) · [Tajawal](https://fonts.google.com/specimen/Tajawal) font under the SIL Open Font License (`assets/fonts/OFL-Tajawal.txt`). Tesseract and the bundled language packs are licensed under Apache-2.0 (`THIRD_PARTY_LICENSES.txt`).
+[Tauri](https://tauri.app) · [windows-rs](https://github.com/microsoft/windows-rs) · [serde_json](https://github.com/serde-rs/json) · Windows OCR (`Windows.Media.Ocr`) · [Tajawal](https://fonts.google.com/specimen/Tajawal) font under the SIL Open Font License (`assets/fonts/OFL-Tajawal.txt`). Version 2.4.1 used [Tesseract OCR](https://github.com/tesseract-ocr/tesseract), [Pillow](https://python-pillow.org/), [pytesseract](https://github.com/madmaze/pytesseract), [keyboard](https://github.com/boppreh/keyboard), [pystray](https://github.com/moses-palmer/pystray) and [PyInstaller](https://pyinstaller.org/) (`THIRD_PARTY_LICENSES.txt`).
 
 <h2><img src="docs/headings/h2-license-en.svg" alt="License" width="100%"></h2>
 
@@ -260,7 +255,7 @@ Developed and published by **Ali Alhumedi**. © 2026 Ali Alhumedi.
 
 [MIT](LICENSE). Free to use, modify and share, keeping the license notice. The Tajawal font has its own license (OFL).
 
-**Tags:** #OCR #ArabicOCR #Tesseract #Python #Windows #Tkinter #ScreenshotToText #TextExtraction #Productivity #DarkMode #RTL #Translation #Ollama
+**Tags:** #OCR #ArabicOCR #WindowsOCR #Rust #Tauri #Windows #ScreenshotToText #TextExtraction #Productivity #DarkMode #RTL #Translation #Ollama
 
 ---
 
@@ -272,147 +267,142 @@ Developed and published by **Ali Alhumedi**. © 2026 Ali Alhumedi.
 
 مفيد لنسخ نص من صورة، أو ملف PDF ممسوح ضوئياً، أو فيديو، أو برنامج لا يسمح بتحديد النص، أو لقطة شاشة.
 
-القراءة تتم **محلياً على جهازك** عبر محرك Tesseract. لا يُرسل النص إلى الإنترنت إلا عند ضغطك زر **ترجمة** (إلى Google)، وإن لم يتوفر الاتصال يُترجم محلياً عبر [Ollama](https://ollama.com) إن كان مثبّتاً.
+الإصدار 3 مكتوب من جديد بلغة Rust: ملف EXE واحد بلا مجلد يُفك ضغطه. القراءة تتم **محلياً على جهازك** بمحرك OCR المدمج في Windows. لا يُرسل النص إلى الإنترنت إلا عند ضغطك زر **ترجمة** (إلى Google)، وإن لم يتوفر الاتصال يُترجم محلياً عبر [Ollama](https://ollama.com) إن كان مثبّتاً.
 
 <h2><img src="docs/headings/h2-shots-ar.svg" alt="لقطات الواجهة" width="100%"></h2>
 
 <p align="center">
-  <img src="docs/screenshots/ui-light.png" alt="الواجهة - الثيم الفاتح" width="48%">
-  <img src="docs/screenshots/ui-dark.png" alt="الواجهة - الثيم الداكن" width="48%">
+  <img src="docs/screenshots/v3-ar-light.png" alt="الواجهة العربية - الثيم الفاتح" width="48%">
+  <img src="docs/screenshots/v3-ar-dark.png" alt="الواجهة العربية - الثيم الداكن" width="48%">
 </p>
-
-<p align="center"><img src="docs/screenshots/ui-dark-warning.png" alt="حالة التنبيه: لا يوجد نص (الثيم الداكن)" width="48%"></p>
 
 <h2><img src="docs/headings/h2-features-ar.svg" alt="المميزات" width="100%"></h2>
 
 | الميزة | التفاصيل |
 |---|---|
-| ⚡ **اختصار عام** | `Ctrl+Shift+X` يعمل من أي برنامج، ويمكن تغييره من زر **تغيير** بجانبه، و`Esc` للإلغاء |
-| 🖥️ **كل الشاشات** | طبقة التحديد تغطي جميع الشاشات المتصلة، حتى الشاشات الموضوعة على يسار الشاشة الرئيسية |
-| 🔤 **عربي وإنجليزي** | اختيار لغة القراءة: عربي + إنجليزي، أو عربي فقط، أو إنجليزي فقط (القراءة بلغة واحدة أدق وأسرع) |
-| 📋 **نسخ تلقائي** | النص المستخرج يُنسخ إلى الحافظة فور اكتمال القراءة |
-| 🌐 **ترجمة** | زر **ترجمة** يترجم النص (العربي إلى الإنجليزية، وغيره إلى العربية) عبر Google، وإن لم يتوفر الإنترنت يترجم محلياً عبر Ollama (`gemma3:4b` أو أول نموذج متاح). تظهر الترجمة بجانب النص وتُنسخ |
-| 🔎 **بحث** | زر **بحث** يفتح بحث Google في المتصفح بالنص المستخرج |
-| ✨ **قائمة التظليل** | ظلّل كلمة أو جزءاً من النص بالفأرة فتظهر فوراً ثلاثة أزرار: نسخ، ترجمة، بحث، تعمل على الجزء المظلَّل فقط |
-| 🖼️ **قراءة من الحافظة** | اقرأ نص صورة منسوخة (أو ملف صورة منسوخ من المستكشف) دون تحديد الشاشة، من زر في النافذة أو من قائمة أيقونة الشريط |
-| 🔁 **قراءة آخر منطقة** | بعد تحديد منطقة مرة واحدة، الاختصار `Ctrl+Shift+Z` أو **قراءة آخر منطقة** في قائمة الأيقونة يقرأ المنطقة نفسها مرة أخرى بلا تحديد، ويبقى محفوظًا بعد إعادة التشغيل |
-| 🕘 **سجل النتائج** | كل النتائج محفوظة على جهازك (`%APPDATA%\OCR_Tool\history.json`) وتبقى بعد إغلاق البرنامج، اضغط على أي نتيجة لعرضها ونسخها من جديد. لا يُحذف شيء إلا بزر **مسح السجل** |
-| 🔔 **يعمل في الخلفية** | يبدأ مخفياً في منطقة الإشعارات (الأيقونات المخفية بجانب الساعة)، بلا نافذة ولا زر في شريط المهام. زر الإغلاق (X) يخفيه ولا ينهيه |
-| 🚀 **التشغيل مع Windows** | يبدأ تلقائياً في منطقة الإشعارات بعد تسجيل الدخول إلى Windows؛ يُفعّل ويُلغى من مربع الاختيار في النافذة (من نسخة EXE) |
-| 🌗 **ثيم فاتح وداكن** | يتبع إعداد Windows ويتبدّل فوراً دون إعادة تشغيل |
-| 🧠 **قراءة أذكى** | يصغّر النصوص الكبيرة تلقائياً ويختار أفضل نتيجة، ويعيد المحاولة بوضع مختلف إن لم يجد نصاً |
-| 💾 **يتذكر إعداداتك** | لغة الواجهة ولغة القراءة والأسطر المطوية بالأسهم تبقى كما تركتها بين التشغيلات |
-| 1️⃣ **نسخة واحدة** | تشغيل البرنامج مرة ثانية يُظهر نافذة النسخة المفتوحة بدل تشغيل نسخة أخرى |
-| 🎨 **واجهة عربية** | تصميم من اليمين لليسار بخط Tajawal المرفق مع البرنامج، وأرقام غربية (0-9) |
-| 🔁 **واجهة عربية أو إنجليزية** | زر **English** يحوّل الواجهة إلى الإنجليزية من اليسار لليمين (وزر **العربية** يعيدها)، ويُعاد تشغيل البرنامج تلقائياً ويتذكر اختيارك |
-| 📐 **يدعم تكبير الشاشة** | يتعامل مع تكبير الشاشة (اختُبر على 150%) |
+| ⚡ **اختصار عام** | `Ctrl+Shift+X` يعمل من أي برنامج، ويمكن تغييره بزر **تغيير** بجانبه، و`Esc` يلغي |
+| 🖥️ **كل الشاشات** | طبقة التحديد تغطي كل الشاشات المتصلة، ومنها ما يقع يسار الشاشة الرئيسية أو فوقها |
+| 📋 **نسخ تلقائي** | النص المستخرج يُنسخ إلى الحافظة فور جاهزيته |
+| 🏷️ **بطاقة النتيجة** | حين تكون النافذة مغلقة تظهر بطاقة صغيرة قرب المنطقة المحددة تؤكد النسخ، فيها زرّا الترجمة وفتح النافذة، ثم تختفي وحدها |
+| 🔤 **عربي وإنجليزي في سطر واحد** | كل سطر يحافظ على ترتيب كلماته الصحيح حين يخلط العربية بكلمات أو أرقام إنجليزية |
+| 🌐 **ترجمة** | زر **ترجمة** يترجم النص (العربي إلى الإنجليزية، وغيره إلى العربية) عبر Google، أو محلياً عبر Ollama دون اتصال. تظهر الترجمة بجانب النص وتُنسخ |
+| 🔎 **بحث** | زر **بحث** يفتح بحث Google عن النص المستخرج في المتصفح |
+| ✨ **قائمة التحديد** | ظلّل جزءاً من النص فتظهر ثلاثة أزرار: نسخ، ترجمة، بحث، تعمل على الجزء المظلل فقط |
+| 🤖 **قراءة دقيقة (AI)** | اختيارية: تعيد قراءة آخر صورة بنموذج رؤية محلي في Ollama إن كان مثبتاً |
+| 🖼️ **قراءة من الحافظة** | قراءة نص صورة منسوخة (أو ملف صورة منسوخ من المستكشف) من زر في النافذة أو من قائمة الأيقونة |
+| 🔁 **قراءة آخر منطقة** | `Ctrl+Shift+Z` أو **قراءة آخر منطقة** في قائمة الأيقونة يقرأ آخر منطقة محددة من جديد، وتبقى محفوظة بعد إعادة التشغيل |
+| 🕘 **سجل النتائج** | كل نتيجة تُحفظ على جهازك (`%APPDATA%\OCR_Tool\history.json`)، اضغط على أي نتيجة لعرضها ونسخها. لا يُحذف شيء حتى تضغط **مسح السجل** وتؤكد |
+| 🔔 **يعمل في الخلفية** | يبقى في منطقة الإشعارات. النافذة تُفتح من الأيقونة أو بتشغيل الملف مرة ثانية، وزر الإغلاق (X) يخفيها فقط |
+| 🚀 **التشغيل مع Windows** | مربع اختيار في النافذة يشغّل البرنامج بعد تسجيل الدخول إلى Windows |
+| 🌗 **ثيم فاتح وداكن** | يتبع إعداد Windows |
+| ⬆️ **ترقية من 2.4.1** | يقرأ ويكتب ملفي `settings.json` و`history.json` نفسيهما، فلا يضيع شيء. الحفظ ذري، والملف التالف يُعزل باسم `.broken` بدل الكتابة فوقه |
+| 🎨 **واجهة عربية أولاً** | واجهة عربية أو إنجليزية، واتجاه من اليمين لليسار، وخط Tajawal مرفق، وأرقام غربية (0-9) |
 
 <h2><img src="docs/headings/h2-how-ar.svg" alt="كيف يعمل" width="100%"></h2>
 
 ```mermaid
-flowchart LR
-    A["Ctrl+Shift+X<br/>أو أيقونة الشريط"] --> B["طبقة شفافة<br/>على كل الشاشات"]
-    B --> C["تحديد منطقة<br/>بالفأرة"]
-    C --> D["التقاط الصورة"]
-    D --> E["Tesseract OCR<br/>على جهازك"]
-    E --> F["نسخ للحافظة<br/>+ سجل + إشعار"]
+flowchart RL
+    A["Ctrl+Shift+X<br/>أو أيقونة الإشعارات"] --> B["طبقة التحديد<br/>على كل الشاشات"]
+    B --> C["سحب لتحديد<br/>المنطقة"]
+    C --> D["Windows OCR<br/>على جهازك"]
+    D --> E["الحافظة<br/>+ السجل + بطاقة النتيجة"]
 ```
+
+الجزء الذي يعمل في الخلفية (الأيقونة والاختصارات وطبقة التحديد والقراءة) مكتوب بـ Win32 مباشرة ولا يحمّل محرك متصفح. أما النافذة فعملية WebView2 منفصلة تبدأ عند فتحها وتنتهي بعد 60 ثانية من إغلاقها.
 
 <h2><img src="docs/headings/h2-usage-ar.svg" alt="طريقة الاستخدام" width="100%"></h2>
 
-1. شغّل البرنامج. سيختفي فوراً ويستقر في منطقة الإشعارات (قد تحتاج للضغط على السهم `^` لرؤية الأيقونات المخفية). يظهر إشعار صغير يؤكد أنه جاهز.
+1. شغّل `OCR-Tool-3.0.0-windows.exe`. يستقر في منطقة الإشعارات (قد تحتاج السهم `^` لرؤية الأيقونات المخفية).
 2. اضغط `Ctrl+Shift+X` من أي برنامج.
-3. اسحب بالفأرة لتحديد المنطقة التي فيها النص. للإلغاء اضغط `Esc`.
-4. انتظر لحظة، ثم الصق (`Ctrl+V`) في أي مكان. النص موجود في الحافظة.
-5. لفتح النافذة (السجل، اختيار اللغة): انقر على أيقونة الشريط، أو من قائمتها اختر **فتح النافذة**.
-   - للترجمة أو البحث: اضغط **ترجمة** أو **بحث**، أو ظلّل جزءاً من النص لتعمل على هذا الجزء فقط.
-   - لقراءة صورة منسوخة: اضغط **قراءة صورة من الحافظة**.
-6. للخروج نهائياً: قائمة أيقونة الشريط ثم **خروج**.
-
-> ⏳ **ملاحظة:** أول تشغيل لملف EXE جديد قد يستغرق عدة ثوانٍ قبل أن يصبح الاختصار فعّالاً. انتظر ظهور إشعار «يعمل في الخلفية».
+3. حدّد بالسحب المنطقة التي فيها النص. `Esc` يلغي.
+4. الصق (`Ctrl+V`) في أي مكان. النص في الحافظة.
+5. لفتح النافذة (السجل والترجمة والإعدادات): اضغط أيقونة الإشعارات، أو اختر **فتح النافذة** من قائمتها، أو شغّل الملف مرة ثانية.
+6. للخروج نهائياً: قائمة الأيقونة ثم **خروج**.
 
 <h2><img src="docs/headings/h2-requirements-ar.svg" alt="المتطلبات" width="100%"></h2>
 
-- نظام **Windows** (اختُبر على Windows 11).
-- محرك **[Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki)** مرفق مع البرنامج داخل مجلد `tesseract` مع حزمتي اللغة **`ara`** و**`eng`**، فلا تحتاج إلى تثبيته. عند تشغيل الكود المصدري يُستخدم `vendor/tesseract` إن وُجد، وإلا `C:\Program Files\Tesseract-OCR` أو `PATH`.
-- **اختياري:** [Ollama](https://ollama.com) مع نموذج مثل `gemma3:4b` (`ollama pull gemma3:4b`) للترجمة دون إنترنت.
+- **Windows 11** (جُرّب على Windows 11 Pro). النافذة تستخدم WebView2 الموجود أصلاً في Windows 11.
+- **قراءة العربية** تحتاج حزمة OCR العربية في Windows. إن غابت يظهر في النافذة شريط فيه زر **تثبيت قراءة العربية** (يطلب موافقة المسؤول). وإن كان [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) مثبتاً في `C:\Program Files\Tesseract-OCR` فيُستخدم للعربية حتى تُثبَّت الحزمة.
+- **اختياري:** [Ollama](https://ollama.com) للترجمة دون اتصال (مثل `ollama pull gemma3:4b`)، ونموذج رؤية (مثل `qwen2.5vl`) للقراءة الدقيقة.
 
 <h2><img src="docs/headings/h2-running-ar.svg" alt="التشغيل" width="100%"></h2>
 
-<h3><img src="docs/headings/h3-prebuilt-ar.svg" alt="الخيار الأول: البرنامج الجاهز" width="100%"></h3>
+<h3><img src="docs/headings/h3-prebuilt-ar.svg" alt="الخيار 1: البرنامج الجاهز" width="100%"></h3>
 
-(لا يحتاج Python)
-نزّل `OCR-Tool-2.4.1-windows.zip` من [صفحة الإصدارات](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest)، وفك ضغطه في أي مجلد، ثم شغّل `ocr_tool.exe` من داخله. (Tesseract مرفق معه، لا تحتاج تثبيت شيء.)
-
-<h3><img src="docs/headings/h3-source-ar.svg" alt="الخيار الثاني: من الكود المصدري" width="100%"></h3>
-
-```bash
-py -3.14 -m pip install -r requirements.txt
-py -3.14 ocr_tool.py
-```
+نزّل `OCR-Tool-3.0.0-windows.exe` من [صفحة الإصدارات](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest)، ضعه في أي مجلد وشغّله. لا شيء يُثبَّت أو يُفك ضغطه.
 
 <h3><img src="docs/headings/h3-build-ar.svg" alt="بناء ملف EXE بنفسك" width="100%"></h3>
 
-```bash
-py -3.14 -m PyInstaller --noconfirm ocr_tool.spec
-```
-
-مجلد `vendor/tesseract` مرفوع مع المستودع (~72MB) فلا تحتاج تثبيت Tesseract. لإعادة توليده بعد تحديث Tesseract على جهازك:
+يحتاج [Rust](https://rustup.rs) (الإصدار المستقر مع أدوات MSVC):
 
 ```bash
-py -3.14 tools/prepare_tesseract.py
+cd v3/core
+cargo build --release
 ```
 
-الناتج: مجلد `dist/ocr_tool/` وفيه `ocr_tool.exe` (يحمل رقم الإصدار 2.4.1 وأيقونة التطبيق، ويضم الخط والأيقونات). يُبنى البرنامج مجلدًا لا ملفًا واحدًا حتى لا يُفك في مجلد Temp عند كل تشغيل فتتراكم بقاياه؛ انقل المجلد كاملًا لا ملف EXE وحده.
+الناتج: `v3/core/target/release/ocr_core.exe`.
 
 **تشغيل الاختبارات:**
 
 ```bash
-py -3.14 -m pip install pytest
-py -3.14 -m pytest
-```
-
-**إعادة توليد الأيقونات:**
-
-```bash
-py -3.14 tools/make_assets.py
+cd v3/core
+cargo test
 ```
 
 <h2><img src="docs/headings/h2-layout-ar.svg" alt="بنية المشروع" width="100%"></h2>
 
 ```
-ocr_tool.py          البرنامج الرئيسي (الواجهة، التحديد، القراءة، الشريط)
-ui_icons.py          أيقونات الواجهة (مصدر واحد لصور الواجهة وملفات SVG)
-translator.py        الترجمة: Google أولاً ثم Ollama محلياً
-tests/               اختبارات pytest لمسار القراءة
-tools/make_assets.py مولّد أيقونة التطبيق وملفات SVG
-assets/              الأيقونات (SVG/PNG/ICO) والخطوط
-docs/                اللافتة ولقطات الشاشة
-ocr_tool.spec        إعدادات بناء PyInstaller
-version_info.txt     بيانات إصدار ملف EXE (2.4.1)
-requirements.txt     مكتبات Python
+v3/core/src/main.rs        الجزء الخلفي: الأيقونة والاختصارات ومسار الالتقاط والسجل
+v3/core/src/overlay.rs     طبقة التحديد (Direct2D + DirectComposition لكل شاشة)
+v3/core/src/pill.rs        بطاقة النتيجة العائمة
+v3/core/src/ocr.rs         Windows OCR وترتيب الأسطر المختلطة وبديل Tesseract
+v3/core/src/translate.rs   الترجمة: Google أولاً ثم Ollama محلياً
+v3/core/src/ai.rs          القراءة الدقيقة بنموذج رؤية محلي في Ollama
+v3/core/src/window.rs      عملية النافذة (Tauri 2 + WebView2)
+v3/core/ui/                صفحة النافذة (HTML وCSS وJS) وخط Tajawal
+ocr_tool.py                الإصدار 2.4.1 (Python) للرجوع إليه
 ```
 
 <h2><img src="docs/headings/h2-trouble-ar.svg" alt="استكشاف الأخطاء" width="100%"></h2>
 
 | المشكلة | الحل |
 |---|---|
-| تظهر رسالة «لم يتم العثور على Tesseract المرفق» | ملفات البناء ناقصة، أعد فك ضغط البرنامج كاملًا (مجلد `tesseract` مطلوب) |
-| لا أرى النافذة بعد التشغيل | هذا طبيعي. ابحث عن الأيقونة في منطقة الإشعارات (السهم `^`) |
-| الاختصار لا يستجيب | انتظر بضع ثوانٍ بعد التشغيل. وقد لا يعمل فوق نوافذ البرامج المشغَّلة كمسؤول (Administrator) |
-| النص العربي غير دقيق | اختر «عربي فقط» إن كان النص عربياً. وحدّد منطقة أوضح وأكبر قليلاً |
-| يحذّر Windows أو مضاد الفيروسات عند التشغيل | الملف غير موقَّع رقمياً، فقد يظهر تحذير SmartScreen («مزيد من المعلومات» ثم «تشغيل على أي حال»). يمكنك التحقق من سلامة الملف بمقارنة بصمة SHA-256 المذكورة في صفحة الإصدار، أو بناءه بنفسك من الكود |
-| الترجمة لا تعمل | تحتاج اتصالاً بالإنترنت، أو Ollama يعمل وفيه نموذج (مثل `ollama pull gemma3:4b`). أول ترجمة محلية قد تستغرق نحو 15 ثانية لتحميل النموذج |
-| تظهر رسالة «حزمة اللغة ناقصة» | أعد فك ضغط البرنامج كاملًا؛ حزم اللغات مرفقة داخل `tesseract\tessdata` |
+| لا تظهر نافذة بعد التشغيل | طبيعي. ابحث عن الأيقونة في منطقة الإشعارات (السهم `^`)، أو شغّل الملف مرة ثانية |
+| الاختصار لا يستجيب | ربما يحجزه برنامج آخر، فغيّره بزر **تغيير**. وقد لا يعمل فوق نوافذ تعمل بصلاحيات المسؤول |
+| النص العربي لا يُقرأ | ثبّت قراءة العربية من الشريط في النافذة ثم أعد المحاولة |
+| تحذير من Windows أو مضاد الفيروسات | الملف غير موقّع رقمياً فقد يحذّر SmartScreen («مزيد من المعلومات» ثم «تشغيل على أي حال»). يمكنك التحقق بمقارنة بصمة SHA-256 في صفحة الإصدار، أو بنائه بنفسك |
+| الترجمة لا تعمل | تحتاج اتصالاً بالإنترنت، أو Ollama يعمل مع نموذج. أول ترجمة محلية قد تتأخر حتى يُحمَّل النموذج |
 
 <h2><img src="docs/headings/h2-limits-ar.svg" alt="حدود معروفة" width="100%"></h2>
 
-- يعمل على Windows فقط.
-- دقة العربية تتأثر بجودة الصورة ونوع الخط، وهي تعتمد على محرك Tesseract.
-- علامات الترقيم في الأسطر التي تخلط العربية بالإنجليزية قد تظهر في غير مكانها داخل مربعات النص (حدود Tkinter)، لكن النص المنسوخ صحيح.
-- الترجمة عبر Google ترسل النص إلى الإنترنت، ولا يحدث ذلك إلا عند ضغطك زر الترجمة.
+- Windows فقط، وجُرّب على Windows 11 بشاشة واحدة بمقياس 150%. التعامل مع الشاشات المتعددة مغطّى باختبارات الوحدات، ولم يُجرَّب بعد على شاشات متعددة حقيقية.
+- دقة العربية تتأثر بجودة الصورة والخط، وبمحرك Windows OCR.
+- طبقة التحديد يرسمها المعالج (WARP) لا كرت الشاشة، حتى لا يبقى تعريف كرت الشاشة في الذاكرة. أثناء السحب استهلك الجزء الخلفي 20 إلى 28% من نواة معالج واحدة على شاشة 1920×1200، ولم تُقس الشاشات الأكبر.
+- ترجمة Google ترسل النص إلى الإنترنت، وعند ضغط زر الترجمة فقط.
+
+**القياسات** (نسخة release، Windows 11 Pro، شاشة 1920×1200 بمقياس 150%):
+
+| القياس | النتيجة |
+|---|---|
+| حجم ملف EXE | 3,592,192 بايت (3.43 MiB) |
+| من التشغيل حتى جاهزية الجزء الخلفي | 41.2 ms (الوسيط من 5 مرات) |
+| الجزء الخلفي خاملاً | 2.8 MB ذاكرة خاصة (17.0 MB working set) |
+| الجزء الخلفي بعد 3 قراءات | 10.0 MB ذاكرة خاصة (44.0 MB working set) |
+| النافذة مفتوحة | عملية النافذة 6.6 MB ذاكرة خاصة، إضافة إلى عمليات WebView2 |
+| بعد 70 ثانية من إغلاق النافذة | انتهت عملية النافذة وعمليات WebView2 |
 
 <h2><img src="docs/headings/h2-new-ar.svg" alt="ما الجديد" width="100%"></h2>
+
+## ما الجديد في الإصدار 3.0.0
+
+- **مكتوب من جديد بـ Rust:** ملف EXE واحد بنحو 3.4 MiB بدل مجلد فيه Python وTesseract، والجزء الخلفي يبدأ في نحو 42 ms.
+- **Windows OCR:** القراءة بالمحرك المدمج في Windows، مع ترتيب صحيح للكلمات في الأسطر التي تخلط العربية والإنجليزية.
+- **بطاقة النتيجة** قرب المنطقة المحددة حين تكون النافذة مغلقة، فيها زرّا الترجمة وفتح النافذة.
+- **قراءة دقيقة (AI)** بنموذج رؤية محلي في Ollama (اختيارية).
+- **مسح السجل** يطلب التأكيد داخل النافذة، والملف التالف من الإعدادات أو السجل يُعزل باسم `.broken`.
+- الإعدادات والسجل من 2.4.1 تنتقل كما هي.
+
+<p align="center"><img src="https://raw.githubusercontent.com/alimwork85-web/Screen-OCR-Tool/main/docs/perf-v3.svg" alt="حجم التنزيل: 70.9 MB في 2.4.1 مقابل 3.6 MB في 3.0.0" width="80%"></p>
 
 ## ما الجديد في الإصدار 2.4.1
 
@@ -498,7 +488,7 @@ requirements.txt     مكتبات Python
 
 <h2><img src="docs/headings/h2-credits-ar.svg" alt="الشكر والمصادر" width="100%"></h2>
 
-[Tesseract OCR](https://github.com/tesseract-ocr/tesseract) · [Pillow](https://python-pillow.org/) · [pytesseract](https://github.com/madmaze/pytesseract) · [keyboard](https://github.com/boppreh/keyboard) · [pystray](https://github.com/moses-palmer/pystray) · [PyInstaller](https://pyinstaller.org/) · خط [Tajawal](https://fonts.google.com/specimen/Tajawal) برخصة SIL Open Font License (`assets/fonts/OFL-Tajawal.txt`). تراخيص Tesseract وحزم اللغات المرفقة في `THIRD_PARTY_LICENSES.txt`.
+[Tauri](https://tauri.app) · [windows-rs](https://github.com/microsoft/windows-rs) · [serde_json](https://github.com/serde-rs/json) · Windows OCR (`Windows.Media.Ocr`) · خط [Tajawal](https://fonts.google.com/specimen/Tajawal) برخصة SIL Open Font License (`assets/fonts/OFL-Tajawal.txt`). الإصدار 2.4.1 استخدم [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) و[Pillow](https://python-pillow.org/) و[pytesseract](https://github.com/madmaze/pytesseract) و[keyboard](https://github.com/boppreh/keyboard) و[pystray](https://github.com/moses-palmer/pystray) و[PyInstaller](https://pyinstaller.org/) (`THIRD_PARTY_LICENSES.txt`).
 
 <h2><img src="docs/headings/h2-license-ar.svg" alt="الترخيص" width="100%"></h2>
 
@@ -506,4 +496,4 @@ requirements.txt     مكتبات Python
 
 [MIT](LICENSE). مسموح استخدامه وتعديله ومشاركته مع الإبقاء على إشعار الترخيص. الخط Tajawal له ترخيصه الخاص (OFL).
 
-**الوسوم:** #التعرف_الضوئي_على_الحروف #استخراج_النص #قراءة_النصوص #عربي #بايثون #ويندوز #أدوات #OCR #ArabicOCR #Tesseract #ترجمة #Ollama
+**الوسوم:** #التعرف_الضوئي_على_الحروف #استخراج_النص #قراءة_النصوص #عربي #راست #ويندوز #أدوات #OCR #ArabicOCR #WindowsOCR #Rust #ترجمة #Ollama

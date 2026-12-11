@@ -1,6 +1,6 @@
 """يضع طبقة Blender (layer.png) على لوحة 1280x640 ويضيف كل النصوص، فـ Blender لا يشكّل العربية.
 
-التشغيل:  py -3.14 assets/blender/compose.py   (بعد scene.py؛ الإصدار من APP_VERSION في ocr_tool.py)
+التشغيل:  py -3.14 assets/blender/compose.py   (بعد scene.py؛ الإصدار من version في v3/core/Cargo.toml)
 """
 import re
 import unicodedata
@@ -16,7 +16,7 @@ ROOT = HERE.parent.parent
 OUT = ROOT / "assets" / "social-preview.png"
 W, H = 1280, 640
 BG, RED, VIOLET = (0x0F, 0x0F, 0x0F), (0xE5, 0x35, 0x2B), (0x6B, 0x4F, 0xBB)
-VERSION = re.search(r'APP_VERSION = "([\d.]+)"', (ROOT / "ocr_tool.py").read_text(encoding="utf-8")).group(1)
+VERSION = re.search(r'(?m)^version = "([\d.]+)"', (ROOT / "v3" / "core" / "Cargo.toml").read_text(encoding="utf-8")).group(1)
 BOLD, REGULAR = str(ROOT / "assets/fonts/Tajawal-Bold.ttf"), str(ROOT / "assets/fonts/Tajawal-Regular.ttf")
 
 

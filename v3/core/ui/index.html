@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>OCR Tool</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <h1 class="sr-only" id="app-title"></h1>
+  <button id="capture" class="primary" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4,9 4,4 9,4"/><polyline points="15,4 20,4 20,9"/><polyline points="20,15 20,20 15,20"/><polyline points="9,20 4,20 4,15"/><line x1="8.5" y1="10.5" x2="15.5" y2="10.5"/><line x1="8.5" y1="14" x2="13" y2="14"/></svg>
+    <span data-t="capture"></span>
+  </button>
+  <div id="arabic-bar" class="arabic-bar" hidden>
+    <p id="arabic-text"></p>
+    <button id="arabic-install" class="secondary" type="button">
+      <span data-t="installArabic"></span>
+    </button>
+  </div>
+  <div class="actions">
+    <p class="hint"><span data-t="shortcut"></span> <kbd id="hotkey">Ctrl+Shift+X</kbd> <button id="hotkey-change" class="secondary small" type="button"><span data-t="change"></span></button> <span class="cancel"><span data-t="cancel"></span> <kbd>Esc</kbd></span></p>
+    <button id="clipboard" class="secondary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><polyline points="15,5 6.5,5 5,6.5 5,15 6,16"/></svg><span data-t="clipboard"></span></button>
+    <button id="ui-lang" class="secondary" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4,8 19,8"/><polyline points="15.5,4.5 19,8 15.5,11.5"/><polyline points="20,16 5,16"/><polyline points="8.5,12.5 5,16 8.5,19.5"/></svg>
+      <span data-t="other"></span>
+    </button>
+  </div>
+  <section class="result" aria-labelledby="result-title">
+    <div class="head">
+      <h2 id="result-title" data-t="result"></h2>
+      <output id="status" class="chip" role="status"></output>
+      <div class="tools">
+        <button id="ai-read" class="secondary" type="button" hidden>
+          <span data-t="aiRead"></span>
+        </button>
+        <button id="search" class="secondary" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="20" y2="20"/></svg>
+          <span data-t="search"></span>
+        </button>
+        <button id="translate" class="secondary" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>
+          <span data-t="translate"></span>
+        </button>
+      </div>
+    </div>
+    <div class="texts">
+      <textarea id="text" rows="1" aria-labelledby="result-title" spellcheck="false"></textarea>
+      <div id="translation-box" class="translation" hidden>
+        <span id="translation-label" class="label"></span>
+        <textarea id="translation" rows="1" readonly spellcheck="false" aria-labelledby="translation-label"></textarea>
+      </div>
+    </div>
+  </section>
+  <section class="history" aria-labelledby="history-title">
+    <div class="history-head">
+      <h2 id="history-title" data-t="history"></h2>
+      <button id="history-clear" class="secondary" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><polyline points="9,7 9,4.5 15,4.5 15,7"/><polyline points="6.5,7 7.5,19.5 16.5,19.5 17.5,7"/><line x1="10.5" y1="11" x2="10.5" y2="16"/><line x1="13.5" y1="11" x2="13.5" y2="16"/></svg>
+        <span data-t="clearHistory"></span>
+      </button>
+    </div>
+    <ol id="history-list"></ol>
+    <p id="history-empty" class="empty" hidden></p>
+  </section>
+  <footer class="bottom">
+    <label class="check"><input type="checkbox" id="autostart"><span data-t="autostart"></span></label>
+    <p class="hint"><span data-t="lastRegion"></span> <kbd>Ctrl+Shift+Z</kbd></p>
+  </footer>
+  <dialog id="confirm-clear" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form method="dialog">
+      <h2 id="confirm-title" data-t="clearHistory"></h2>
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button class="secondary" value="no" autofocus data-t="no"></button>
+        <button class="danger" value="yes" data-t="yes"></button>
+      </div>
+    </form>
+  </dialog>
+  <div id="sel-menu" class="sel-menu" role="toolbar" hidden>
+    <button type="button" data-action="copy">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5"/><polyline points="15,5 6.5,5 5,6.5 5,15 6,16"/></svg>
+      <span data-t="selCopy"></span>
+    </button>
+    <button type="button" data-action="translate">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><ellipse cx="12" cy="12" rx="4" ry="9"/></svg>
+      <span data-t="translate"></span>
+    </button>
+    <button type="button" data-action="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="20" y2="20"/></svg>
+      <span data-t="search"></span>
+    </button>
+  </div>
+</main>
+</body>
+</html>

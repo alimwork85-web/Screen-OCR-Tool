@@ -1,0 +1,58 @@
+# Builds the v3 EXE when a release is published on the public repository and attaches it,
+# then writes its SHA-256 into the release notes (replacing SHA256_PENDING).
+name: Release build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach, e.g. v3.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # The private repository keeps local builds; only the public one builds here
+    if: github.repository == 'alimwork85-web/Screen-OCR-Tool'
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+
+      - name: Build
+        working-directory: v3/core
+        run: cargo build --release --locked
+
+      - name: Check version and attach
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:TAG.TrimStart('v')
+          $exe = 'v3/core/target/release/ocr_core.exe'
+          $info = (Get-Item $exe).VersionInfo
+          if ($info.ProductVersion -ne $v) { throw "EXE version $($info.ProductVersion) does not match tag $env:TAG" }
+          if ($info.CompanyName -ne 'Ali Alhumedi') { throw "EXE CompanyName is '$($info.CompanyName)'" }
+          $asset = "OCR-Tool-$v-windows.exe"
+          Copy-Item $exe $asset
+          $sha = (Get-FileHash $asset -Algorithm SHA256).Hash
+          gh release upload $env:TAG $asset --clobber -R $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          $body = gh release view $env:TAG -R $env:GITHUB_REPOSITORY --json body --jq .body
+          $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
+          [IO.File]::WriteAllText($notes, (($body -join "`n") -replace 'SHA256_PENDING', $sha), (New-Object Text.UTF8Encoding $false))
+          gh release edit $env:TAG -R $env:GITHUB_REPOSITORY --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
+          "$asset  SHA-256 $sha  ($([math]::Round((Get-Item $asset).Length / 1MB, 2)) MB)"

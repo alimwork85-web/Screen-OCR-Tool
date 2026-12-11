@@ -1,0 +1,3 @@
+/target/
+# يولّدها tauri-build عند كل بناء
+gen/

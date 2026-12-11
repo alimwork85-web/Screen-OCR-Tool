@@ -1,6 +1,6 @@
 """يولّد شعار README وعناوينه (docs/banner.svg وdocs/headings/*.svg).
 
-التشغيل:  py -3.14 tools/make_readme_assets.py   (الإصدار يُقرأ من APP_VERSION في ocr_tool.py)
+التشغيل:  py -3.14 tools/make_readme_assets.py   (الإصدار يُقرأ من version في v3/core/Cargo.toml)
 """
 import os
 import re
@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
 INK, PAPER, RED, VIOLET = "#0F0F0F", "#F5F5F2", "#E5352B", "#6B4FBB"
 FONT = "'Segoe UI', Tahoma, Arial, sans-serif"
-VERSION = re.search(r'APP_VERSION = "([\d.]+)"', open(os.path.join(ROOT, "ocr_tool.py"), encoding="utf-8").read()).group(1)
+VERSION = re.search(r'(?m)^version = "([\d.]+)"', open(os.path.join(ROOT, "v3", "core", "Cargo.toml"), encoding="utf-8").read()).group(1)
 
 # أيقونات 24x24 بخط 1.8 (نفس لغة أيقونات الواجهة)
 ICONS = {
