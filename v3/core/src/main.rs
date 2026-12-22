@@ -80,14 +80,15 @@ struct OcrDone {
     ai: bool,
     source: Option<&'static str>,
     translation: Option<TranslationOutcome>,
+    /// ترتيب بدء القراءة؛ ترجمة Alt أو القراءة الدقيقة قد تصل بعد نتيجة أحدث.
+    read: u64,
 }
 
-/// نتيجة ترجمة البطاقة: الحدث نفسه الذي يرسله مسار Alt، وحالة البطاقة الجديدة وأزرارها.
+/// نتيجة ترجمة البطاقة؛ النسخ في خيط الواجهة بعد التأكد أن نصها ما زال الأحدث.
 struct PillDone {
-    event: serde_json::Value,
-    status: String,
-    kind: pill::PillKind,
-    actions: pill::PillActions,
+    text: String,
+    outcome: TranslationOutcome,
+    ai: bool,
     /// رقم آخر نتيجة؛ ترجمة نتيجة سبقتها نتيجة أحدث لا تلمس البطاقة الحالية.
     serial: u64,
 }
@@ -96,6 +97,8 @@ static UI_EN: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 // يتغير مع كل نتيجة؛ يحمي البطاقة من ترجمة قديمة وصلت متأخرة.
 static RESULT_SERIAL: AtomicU64 = AtomicU64::new(0);
+// رقم آخر قراءة بدأت؛ وSHOWN_READ رقم أحدث قراءة عُرضت نتيجتها
+static LAST_READ: AtomicU64 = AtomicU64::new(0);
 // آخر قص في الذاكرة فقط؛ القراءة الدقيقة تعيد الصورة نفسها بلا تحديد جديد
 #[allow(clippy::type_complexity)] // الشكل المطلوب: عرض، ارتفاع، وبكسلات مشتركة بين خيطين
 static LAST_CROP: Mutex<Option<(u32, u32, Arc<Vec<u8>>)>> = Mutex::new(None);
@@ -110,6 +113,7 @@ thread_local! {
     static UI_WAS_VISIBLE: Cell<bool> = const { Cell::new(false) };
     // موضع آخر تحديد وآخر حدث نتيجة: البطاقة تقع قربه، وزر الفتح يعيد عرض النتيجة.
     static LAST_ANCHOR: Cell<Option<RECT>> = const { Cell::new(None) };
+    static SHOWN_READ: Cell<u64> = const { Cell::new(0) };
     static LAST_RESULT: RefCell<Option<serde_json::Value>> = const { RefCell::new(None) };
 }
 
@@ -280,9 +284,8 @@ fn start_capture() {
     if overlay::is_open() {
         return;
     }
-    // بطاقة النتيجة القديمة لا تظهر في الصورة المجمّدة.
-    pill::close();
     let started = Instant::now();
+    clear_own_layers();
     hide_ui_for_capture();
     let frame = match capture::virtual_screen() {
         Ok(frame) => frame,
@@ -316,6 +319,16 @@ fn start_capture() {
         captured.as_secs_f64() * 1000.0,
         started.elapsed().as_secs_f64() * 1000.0
     );
+}
+
+/// يزيل البطاقة والطبقة الخارجة قبل الالتقاط؛ الانتظار إطارًا يضمن أن DWM رسم الشاشة بدونهما.
+fn clear_own_layers() {
+    let (pill, layer) = (pill::close(), overlay::dismiss());
+    if pill || layer {
+        unsafe {
+            let _ = DwmFlush();
+        }
+    }
 }
 
 /// يخفي النافذة قبل التقاط الصورة ويعيد ظهورها بعد التحديد، كما في v2.
@@ -381,6 +394,7 @@ fn on_selection(frame: capture::Frame, outcome: overlay::Outcome) {
 fn read_pixels(w: u32, h: u32, pixels: Vec<u8>, translating: bool) {
     let hwnd = main_hwnd().0 as isize; // HWND لا يُنقل بين الخيوط، فنمرر قيمته
     let english = ui_en(); // نقرأ اللغة قبل الخيط كما تُقرأ بقية إعداداته
+    let read = LAST_READ.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let pixels = Arc::new(pixels);
         *LAST_CROP.lock().unwrap_or_else(|error| error.into_inner()) =
@@ -390,7 +404,10 @@ fn read_pixels(w: u32, h: u32, pixels: Vec<u8>, translating: bool) {
         // الترجمة تحتاج نصًا فعليًا، فلا ننتظر الشبكة إن فشلت القراءة أو جاءت فارغة
         let translation = match (&result, translating) {
             (Ok(text), true) if !text.trim().is_empty() => {
-                send_ui_event(&serde_json::json!({ "kind": "busy", "translate": true }));
+                // إن بدأت قراءة أحدث فالحالة لها، وإلا بقيت النافذة على «جاري الترجمة»
+                if LAST_READ.load(Ordering::SeqCst) == read {
+                    send_ui_event(&serde_json::json!({ "kind": "busy", "translate": true }));
+                }
                 Some(translate::translate(text, english))
             }
             _ => None,
@@ -405,6 +422,7 @@ fn read_pixels(w: u32, h: u32, pixels: Vec<u8>, translating: bool) {
             ai,
             source: None,
             translation,
+            read,
         })) as isize;
         unsafe {
             if PostMessageW(
@@ -441,7 +459,25 @@ fn on_ocr_done(done: OcrDone) {
         ai,
         source,
         translation,
+        read,
     } = done;
+    if read < SHOWN_READ.get() {
+        // سبقتها نتيجة أحدث: لا تُعرض ولا تُنسخ فوقها، ونصها يُحفظ في السجل فلا يضيع
+        let mut event = serde_json::json!({ "kind": "late", "source": source });
+        if let Ok(text) = result
+            && !text.trim().is_empty()
+        {
+            let stamp = local_stamp();
+            match link::add_history(&stamp, &text) {
+                Ok(true) => event["historyItem"] = serde_json::json!([stamp, text]),
+                Ok(false) => {}
+                Err(error) => log!("history: {error}"),
+            }
+        }
+        send_ui_event(&event); // حتى بلا نص: زر القراءة الدقيقة ينتظرها ليعود
+        return;
+    }
+    SHOWN_READ.set(read);
     RESULT_SERIAL.fetch_add(1, Ordering::SeqCst);
     let (mut event, message) = match result {
         Ok(text) if text.trim().is_empty() => (
@@ -611,7 +647,7 @@ fn on_pill_click(button: pill::PillButton) {
     match button {
         pill::PillButton::Translate => translate_from_pill(),
         pill::PillButton::Open => {
-            pill::close();
+            pill::dismiss();
             show_window();
         }
     }
@@ -637,96 +673,11 @@ fn translate_from_pill() {
     };
     let hwnd = main_hwnd().0 as isize;
     std::thread::spawn(move || {
-        let (event, status, kind, actions) = match translate::translate(&text, english) {
-            Ok((translated, source, _target)) => match copy_to_clipboard(&translated) {
-                Ok(()) => (
-                    serde_json::json!({
-                        "kind": "result",
-                        "text": text,
-                        "translation": translated,
-                        "translationSource": source,
-                        "copied": true,
-                    }),
-                    l("تُرجم ونُسخ", "Translated and copied").to_string(),
-                    pill::PillKind::Ok,
-                    pill::PillActions {
-                        translate: false,
-                        open: true,
-                    },
-                ),
-                Err(error) => (
-                    serde_json::json!({
-                        "kind": "result",
-                        "text": text,
-                        "translation": translated,
-                        "translationSource": source,
-                        "copyError": error.to_string(),
-                    }),
-                    pill::truncate_status(
-                        &format!(
-                            "{} {error}",
-                            l(
-                                "تعذّر النسخ إلى الحافظة:",
-                                "Could not copy to the clipboard:"
-                            )
-                        ),
-                        60,
-                    ),
-                    pill::PillKind::Error,
-                    pill::PillActions {
-                        translate: false,
-                        open: true,
-                    },
-                ),
-            },
-            // فشل الترجمة لا يضيع النص: ننسخ الأصل ونبقي زر الترجمة للمحاولة مجددًا.
-            Err(error) => match copy_to_clipboard(&text) {
-                Ok(()) => (
-                    serde_json::json!({
-                        "kind": "result",
-                        "text": text,
-                        "translationError": error,
-                        "copied": true,
-                    }),
-                    pill::truncate_status(&error, 60),
-                    pill::PillKind::Error,
-                    pill::PillActions {
-                        translate: true,
-                        open: true,
-                    },
-                ),
-                Err(copy_error) => (
-                    serde_json::json!({
-                        "kind": "result",
-                        "text": text,
-                        "translationError": error,
-                        "copyError": copy_error.to_string(),
-                    }),
-                    pill::truncate_status(
-                        &format!(
-                            "{} {copy_error}",
-                            l(
-                                "تعذّر النسخ إلى الحافظة:",
-                                "Could not copy to the clipboard:"
-                            )
-                        ),
-                        60,
-                    ),
-                    pill::PillKind::Error,
-                    pill::PillActions {
-                        translate: true,
-                        open: true,
-                    },
-                ),
-            },
-        };
-        let mut event = event;
-        event["ai"] = serde_json::json!(ai);
+        let outcome = translate::translate(&text, english);
         let payload = Box::into_raw(Box::new(PillDone {
-            event,
-            status,
-            kind,
-            actions,
+            text,
+            outcome,
+            ai,
             serial,
         })) as isize;
         unsafe {
@@ -742,6 +693,108 @@ fn translate_from_pill() {
             }
         }
     });
+}
+
+/// ترجمة البطاقة في خيط الواجهة: نسخ، ثم حدث النافذة، ثم تحديث البطاقة في مكانها.
+fn on_pill_done(done: PillDone) {
+    let PillDone {
+        text,
+        outcome,
+        ai,
+        serial,
+    } = done;
+    if serial != RESULT_SERIAL.load(Ordering::SeqCst) {
+        // سبقتها نتيجة أحدث: لا تُنسخ فوق نصها ولا تظهر مكانها.
+        return;
+    }
+    let (mut event, status, kind, actions) = match outcome {
+        Ok((translated, source, _target)) => match copy_to_clipboard(&translated) {
+            Ok(()) => (
+                serde_json::json!({
+                    "kind": "result",
+                    "text": text,
+                    "translation": translated,
+                    "translationSource": source,
+                    "copied": true,
+                }),
+                l("تُرجم ونُسخ", "Translated and copied").to_string(),
+                pill::PillKind::Ok,
+                pill::PillActions {
+                    translate: false,
+                    open: true,
+                },
+            ),
+            Err(error) => (
+                serde_json::json!({
+                    "kind": "result",
+                    "text": text,
+                    "translation": translated,
+                    "translationSource": source,
+                    "copyError": error.to_string(),
+                }),
+                pill::truncate_status(
+                    &format!(
+                        "{} {error}",
+                        l(
+                            "تعذّر النسخ إلى الحافظة:",
+                            "Could not copy to the clipboard:"
+                        )
+                    ),
+                    60,
+                ),
+                pill::PillKind::Error,
+                pill::PillActions {
+                    translate: false,
+                    open: true,
+                },
+            ),
+        },
+        // فشل الترجمة لا يضيع النص: ننسخ الأصل ونبقي زر الترجمة للمحاولة مجددًا.
+        Err(error) => match copy_to_clipboard(&text) {
+            Ok(()) => (
+                serde_json::json!({
+                    "kind": "result",
+                    "text": text,
+                    "translationError": error,
+                    "copied": true,
+                }),
+                pill::truncate_status(&error, 60),
+                pill::PillKind::Error,
+                pill::PillActions {
+                    translate: true,
+                    open: true,
+                },
+            ),
+            Err(copy_error) => (
+                serde_json::json!({
+                    "kind": "result",
+                    "text": text,
+                    "translationError": error,
+                    "copyError": copy_error.to_string(),
+                }),
+                pill::truncate_status(
+                    &format!(
+                        "{} {copy_error}",
+                        l(
+                            "تعذّر النسخ إلى الحافظة:",
+                            "Could not copy to the clipboard:"
+                        )
+                    ),
+                    60,
+                ),
+                pill::PillKind::Error,
+                pill::PillActions {
+                    translate: true,
+                    open: true,
+                },
+            ),
+        },
+    };
+    event["ai"] = serde_json::json!(ai);
+    LAST_RESULT.with(|slot| *slot.borrow_mut() = Some(event.clone()));
+    send_ui_event(&event);
+    // البطاقة قد تكون اختفت أثناء الترجمة؛ update يتجاهل ذلك بهدوء.
+    pill::update(&status, kind, actions);
 }
 
 /// يعيد قراءة آخر قص في خيط منفصل؛ أول طلب يحمّل النموذج في الذاكرة فيستغرق ثواني.
@@ -760,6 +813,7 @@ fn start_ai_read() {
         return;
     }
     send_ui_event(&serde_json::json!({ "kind": "busy", "ai": true }));
+    let read = LAST_READ.load(Ordering::SeqCst); // رقم القراءة التي تعيدها، لا وقت وصولها
     let hwnd = main_hwnd().0 as isize;
     std::thread::spawn(move || {
         unsafe {
@@ -776,6 +830,7 @@ fn start_ai_read() {
             ai: true,
             source: Some("ai"),
             translation: None,
+            read,
         })) as isize;
         unsafe {
             if PostMessageW(
@@ -844,7 +899,7 @@ fn capture_last_region() {
         return;
     };
     // بلا طبقة تحديد: نلتقط المنطقة المحفوظة ونمرّرها لمسار التحديد نفسه.
-    pill::close(); // قبل الإخفاء والانتظار، فلا تظهر البطاقة في الصورة
+    clear_own_layers();
     hide_ui_for_capture();
     let frame = match capture::virtual_screen() {
         Ok(frame) => frame,
@@ -1286,21 +1341,7 @@ extern "system" fn window_proc(
             LRESULT(0)
         }
         WM_PILL_DONE => {
-            let PillDone {
-                event,
-                status,
-                kind,
-                actions,
-                serial,
-            } = *unsafe { Box::from_raw(lparam.0 as *mut PillDone) };
-            if serial != RESULT_SERIAL.load(Ordering::SeqCst) {
-                // سبقتها نتيجة أحدث: نتجاهلها كي لا تظهر ترجمة قديمة مكان الحالية.
-                return LRESULT(0);
-            }
-            LAST_RESULT.with(|slot| *slot.borrow_mut() = Some(event.clone()));
-            send_ui_event(&event);
-            // البطاقة قد تكون اختفت أثناء الترجمة؛ update يتجاهل ذلك بهدوء.
-            pill::update(&status, kind, actions);
+            on_pill_done(*unsafe { Box::from_raw(lparam.0 as *mut PillDone) });
             LRESULT(0)
         }
         // النافذة لم تعد ظاهرة أثناء انتظار اختصار جديد: نعيد الاختصارين ولا نتركهما معلّقين

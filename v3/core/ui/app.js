@@ -72,13 +72,17 @@ let en = false, history = [], status = ["ready", "info", ""], arabicOcr = true, 
 let translationSource = "";
 // انتظار الاختصار الجديد: تُعلَّق اختصارات النواة حتى ينتهي الانتظار
 let capturingHotkey = false;
+// يزيد كلما تغيّر النص المعروض أو بدأت قراءة جديدة؛ ترجمة بدأت قبله تُهمل عند وصولها
+let textSerial = 0;
 const t = (key) => TEXT[key][en ? 1 : 0];
+const EASE = "cubic-bezier(.23, 1, .32, 1)";
 
 function setStatus(key, kind, extra = "") {
   status = [key, kind, extra];
   // key = null يعني أن extra نص خطأ جاهز، لا مفتاح ترجمة
   $("status").textContent = key ? (extra ? `${t(key)} ${extra}` : t(key)) : extra;
   $("status").dataset.kind = kind;
+  $("status").dataset.key = key || "";
 }
 
 function stamp(iso) {
@@ -129,6 +133,52 @@ function render() {
   $("history-empty").hidden = history.length > 0 && !$("history-empty").dataset.error;
 }
 
+// النتيجة الجديدة وحدها تنزلق إلى أعلى السجل؛ render يعيد بناء القائمة لأسباب أخرى فلا يحرّكها
+function slideInNewest() {
+  const li = $("history-list").firstElementChild;
+  li.animate([
+    { height: "0", opacity: 0, transform: "translateY(-10px)", overflow: "hidden" },
+    { height: `${li.offsetHeight}px`, opacity: 1, transform: "none", overflow: "hidden" },
+  ], { duration: 260, easing: EASE });
+}
+
+// النتائج تخفت بعد حذفها من البيانات؛ القائمة لا تُنقر أثناء ذلك لأن فهارسها لم تعد صالحة
+async function fadeOutHistory() {
+  const list = $("history-list");
+  list.inert = true;
+  await Promise.all([...list.children].map((li) => {
+    const height = `${li.offsetHeight}px`;
+    return li.animate([
+      { height, opacity: 1, overflow: "hidden" },
+      { height, opacity: 0, overflow: "hidden", offset: .55 },
+      { height: "0", opacity: 0, overflow: "hidden" },
+    ], { duration: 300, easing: "ease-out", fill: "forwards" }).finished;
+  }));
+  list.inert = false;
+}
+
+// وميض خفيف عند دخول نص مستخرج
+function flashText() {
+  $("text").animate([
+    { backgroundColor: "var(--select)", color: "transparent" },
+    { color: "var(--ink)", offset: .4 },
+    { backgroundColor: "var(--surface)", color: "var(--ink)" },
+  ], { duration: 550, easing: "ease-out" });
+}
+
+// الترجمة الجارية تخص النص السابق: تُهمل نتيجتها ويعود زرها للنص الجديد
+function dropPendingTranslation() {
+  textSerial++;
+  translationBusy = false;
+  $("translate").disabled = false;
+}
+
+function setText(text) {
+  dropPendingTranslation();
+  $("text").value = text;
+  $("text").dir = "auto";
+}
+
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
@@ -143,10 +193,8 @@ function showTranslation(text, source) {
 }
 
 function hideTranslation() {
+  // النص يبقى في العمود حتى ينغلق (style.css)، وshowTranslation يستبدله دائمًا
   $("translation-box").hidden = true;
-  $("translation").value = "";
-  $("translation-label").textContent = "";
-  translationSource = "";
 }
 
 async function translateText(text) {
@@ -154,18 +202,23 @@ async function translateText(text) {
   if (!query) return setStatus("noTextTranslate", "warn");
   if (translationBusy) return;
   translationBusy = true;
+  const serial = textSerial;
   $("translate").disabled = true;
   setStatus("translating", "busy");
   try {
     const data = await invoke("translate_text", { text: query, en });
+    if (serial !== textSerial) return;
     showTranslation(data.translation, data.source);
     if (await copy(data.translation)) setStatus("translatedCopied", "ok");
     else setStatus("copyError", "error");
   } catch (e) {
-    setStatus(null, "error", String(e));
+    if (serial === textSerial) setStatus(null, "error", String(e));
   } finally {
-    translationBusy = false;
-    $("translate").disabled = false;
+    // إن تغيّر النص فالزر أُعيد معه، وقد تكون ترجمة أحدث جارية الآن
+    if (serial === textSerial) {
+      translationBusy = false;
+      $("translate").disabled = false;
+    }
   }
 }
 
@@ -337,8 +390,9 @@ $("history-clear").addEventListener("click", async () => {
     if (dialog.returnValue !== "yes") return;
     await invoke("clear_history");
     history = [];
-    render();
     setStatus("historyCleared", "ok");
+    await fadeOutHistory();
+    render();
   } catch (e) {
     setStatus(null, "error", String(e));
   }
@@ -350,8 +404,7 @@ $("history-list").addEventListener("click", async (e) => {
   document.querySelectorAll("#history-list button").forEach((x) => x.removeAttribute("aria-current"));
   b.setAttribute("aria-current", "true");
   const text = history[b.dataset.index][1];
-  $("text").value = text;
-  $("text").dir = "auto";
+  setText(text);
   hideTranslation();
   if (await copy(text)) setStatus("copied", "ok");
   else setStatus("copyError", "error");
@@ -417,6 +470,7 @@ $("sel-menu").addEventListener("keydown", (e) => {
 
 listen("core", ({ payload: e }) => {
   if (e.kind === "busy") {
+    dropPendingTranslation();
     if (e.translate) return setStatus("translating", "busy");
     if (e.ai) {
       $("ai-read").disabled = true;
@@ -435,9 +489,17 @@ listen("core", ({ payload: e }) => {
     if (e.result === "taken") return setStatus("taken", "warn");
     return setStatus("modifier", "warn");
   }
+  // قراءة سبقتها نتيجة أحدث: نصها إلى السجل فقط
+  if (e.kind === "late") {
+    if (e.source === "ai") $("ai-read").disabled = false;
+    if (!e.historyItem) return;
+    history.unshift(e.historyItem);
+    render();
+    return slideInNewest();
+  }
   if (e.kind !== "result") return;
-  $("text").value = e.text || "";
-  $("text").dir = "auto";
+  setText(e.text || "");
+  if (e.text) flashText();
   // نتيجة جديدة بلا ترجمة لا تُبقي ترجمة قديمة معروضة
   if (e.translation) showTranslation(e.translation, e.translationSource);
   else hideTranslation();
@@ -447,6 +509,7 @@ listen("core", ({ payload: e }) => {
     history.unshift(e.historyItem);
     delete $("history-empty").dataset.error;
     render();
+    slideInNewest();
   }
   try {
     if (e.source === "ai") {

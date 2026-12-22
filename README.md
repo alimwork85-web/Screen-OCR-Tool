@@ -2,7 +2,7 @@
 
 <img src="docs/banner.svg" alt="OCR Tool" width="100%">
 
-![version](https://img.shields.io/badge/version-3.0.0-E5352B)
+![version](https://img.shields.io/badge/version-3.1.0-E5352B)
 ![platform](https://img.shields.io/badge/platform-Windows%2011-0F0F0F)
 ![rust](https://img.shields.io/badge/Rust-Tauri%202-B7410E)
 ![ocr](https://img.shields.io/badge/OCR-Windows%20OCR-0F0F0F)
@@ -29,6 +29,10 @@ Handy for text inside images, scanned PDFs, videos, apps that don't let you sele
 Version 3 is a rewrite in Rust: one EXE file with no folder to unpack. Recognition runs **locally on your machine** with the OCR engine built into Windows. Text goes online only when you press **Translate** (to Google); without a connection it is translated locally with [Ollama](https://ollama.com) if installed.
 
 <h2><img src="docs/headings/h2-shots-en.svg" alt="Screenshots" width="100%"></h2>
+
+<p align="center"><img src="docs/demo.gif" alt="Selecting text in an image, pasting it, then translating it" width="80%"></p>
+
+<p align="center"><a href="https://github.com/alimwork85-web/Screen-OCR-Tool/releases/download/v3.1.0/ocr-tool.mp4">Watch the 30-second video</a></p>
 
 <p align="center">
   <img src="docs/screenshots/v3-en-light.png" alt="English UI - light theme" width="48%">
@@ -71,7 +75,7 @@ The background part (tray, hotkeys, overlay, OCR) is plain Win32 and does not lo
 
 <h2><img src="docs/headings/h2-usage-en.svg" alt="Usage" width="100%"></h2>
 
-1. Run `OCR-Tool-3.0.0-windows.exe`. It settles in the notification area (you may need the `^` arrow to see hidden icons).
+1. Run `OCR-Tool-3.1.0-windows.exe`. It settles in the notification area (you may need the `^` arrow to see hidden icons).
 2. Press `Ctrl+Shift+X` from any app.
 3. Drag to select the area containing the text. Press `Esc` to cancel.
 4. Paste (`Ctrl+V`) anywhere. The text is on your clipboard.
@@ -88,7 +92,7 @@ The background part (tray, hotkeys, overlay, OCR) is plain Win32 and does not lo
 
 <h3><img src="docs/headings/h3-prebuilt-en.svg" alt="Option 1: the prebuilt app" width="100%"></h3>
 
-Download `OCR-Tool-3.0.0-windows.exe` from the [releases page](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest), put it in any folder, and run it. Nothing to install or unpack.
+Download `OCR-Tool-3.1.0-windows.exe` from the [releases page](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest), put it in any folder, and run it. Nothing to install or unpack.
 
 <h3><img src="docs/headings/h3-build-en.svg" alt="Build the EXE yourself" width="100%"></h3>
 
@@ -151,6 +155,12 @@ ocr_tool.py                version 2.4.1 (Python), kept for reference
 | 70 s after closing the window | the window process and WebView2 have exited |
 
 <h2><img src="docs/headings/h2-new-en.svg" alt="What's new" width="100%"></h2>
+
+## What's new in 3.1.0
+
+- **Motion from selection to result:** the selected area leads into the result card or the window, and the card, window, history and menus open and close smoothly.
+- **Late translations are ignored:** a translation that arrives after a newer capture no longer replaces the newer text or the clipboard; it is kept in the history.
+- **Accurate read (AI):** the same fix, so a slow read no longer replaces a newer result.
 
 ## What's new in 3.0.0
 
@@ -271,6 +281,10 @@ Developed and published by **Ali Alhumedi**. © 2026 Ali Alhumedi.
 
 <h2><img src="docs/headings/h2-shots-ar.svg" alt="لقطات الواجهة" width="100%"></h2>
 
+<p align="center"><img src="docs/demo.gif" alt="تحديد نص في صورة ولصقه ثم ترجمته" width="80%"></p>
+
+<p align="center"><a href="https://github.com/alimwork85-web/Screen-OCR-Tool/releases/download/v3.1.0/ocr-tool.mp4">شاهد الفيديو (30 ثانية)</a></p>
+
 <p align="center">
   <img src="docs/screenshots/v3-ar-light.png" alt="الواجهة العربية - الثيم الفاتح" width="48%">
   <img src="docs/screenshots/v3-ar-dark.png" alt="الواجهة العربية - الثيم الداكن" width="48%">
@@ -312,7 +326,7 @@ flowchart RL
 
 <h2><img src="docs/headings/h2-usage-ar.svg" alt="طريقة الاستخدام" width="100%"></h2>
 
-1. شغّل `OCR-Tool-3.0.0-windows.exe`. يستقر في منطقة الإشعارات (قد تحتاج السهم `^` لرؤية الأيقونات المخفية).
+1. شغّل `OCR-Tool-3.1.0-windows.exe`. يستقر في منطقة الإشعارات (قد تحتاج السهم `^` لرؤية الأيقونات المخفية).
 2. اضغط `Ctrl+Shift+X` من أي برنامج.
 3. حدّد بالسحب المنطقة التي فيها النص. `Esc` يلغي.
 4. الصق (`Ctrl+V`) في أي مكان. النص في الحافظة.
@@ -329,7 +343,7 @@ flowchart RL
 
 <h3><img src="docs/headings/h3-prebuilt-ar.svg" alt="الخيار 1: البرنامج الجاهز" width="100%"></h3>
 
-نزّل `OCR-Tool-3.0.0-windows.exe` من [صفحة الإصدارات](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest)، ضعه في أي مجلد وشغّله. لا شيء يُثبَّت أو يُفك ضغطه.
+نزّل `OCR-Tool-3.1.0-windows.exe` من [صفحة الإصدارات](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest)، ضعه في أي مجلد وشغّله. لا شيء يُثبَّت أو يُفك ضغطه.
 
 <h3><img src="docs/headings/h3-build-ar.svg" alt="بناء ملف EXE بنفسك" width="100%"></h3>
 
@@ -392,6 +406,12 @@ ocr_tool.py                الإصدار 2.4.1 (Python) للرجوع إليه
 | بعد 70 ثانية من إغلاق النافذة | انتهت عملية النافذة وعمليات WebView2 |
 
 <h2><img src="docs/headings/h2-new-ar.svg" alt="ما الجديد" width="100%"></h2>
+
+## ما الجديد في الإصدار 3.1.0
+
+- **حركة من التحديد إلى النتيجة:** المنطقة المحددة تقود العين إلى البطاقة أو النافذة، والبطاقة والنافذة والسجل والقوائم تظهر وتختفي بسلاسة.
+- **الترجمة المتأخرة لا تستبدل الأحدث:** إذا وصلت ترجمة بعد التقاط جديد، لم تعد تستبدل النص الأحدث ولا الحافظة، وتُحفظ في السجل.
+- **قراءة دقيقة (AI):** الإصلاح نفسه، فالقراءة البطيئة لم تعد تستبدل نتيجة أحدث.
 
 ## ما الجديد في الإصدار 3.0.0
 

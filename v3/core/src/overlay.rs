@@ -2,7 +2,10 @@
 // الرسم بـ Direct2D على أسطح DirectComposition؛ التعتيم التدريجي حركة يشغّلها المركِّب نفسه بتردد الشاشة (60/120).
 // كل الإحداثيات بكسلات فعلية للشاشة الافتراضية (Per-Monitor DPI v2)، فالسحب واحد عبر الشاشات مهما اختلف DPI.
 
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
 use windows::{
     Foundation::Numerics::{Matrix3x2, Vector2},
     Win32::{
@@ -31,6 +34,12 @@ pub enum Outcome {
 }
 
 const FADE_SECONDS: f64 = 0.18;
+// الخروج بعد التحديد: يمر الخط الضوئي ثم يخفت كل شيء؛ وعند الإلغاء خفوت سريع فقط
+const SWEEP_SECONDS: f64 = 0.28;
+const EXIT_DELAY: f64 = 0.22;
+const EXIT_FADE: f64 = 0.18;
+const CANCEL_FADE: f64 = 0.12;
+const TIMER_EXIT: usize = 1;
 const DIM: f32 = 0.5; // كما في v2
 const ACCENT: D2D1_COLOR_F = rgb(0xE5, 0x35, 0x2B, 1.0);
 const INK: D2D1_COLOR_F = rgb(0x0A, 0x0A, 0x0A, 1.0);
@@ -56,6 +65,30 @@ fn rect_f(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
     }
 }
 
+/// منحنيا الحركة: معاملات t وt² وt³ للتقدم من 0 إلى 1.
+pub(crate) const EASE_OUT: [f32; 3] = [3.0, -3.0, 1.0];
+pub(crate) const EASE_IN_OUT: [f32; 3] = [0.0, 3.0, -2.0];
+
+/// حركة قيمة واحدة يشغّلها المركِّب وحده؛ تبقى عند البداية حتى ينقضي التأخير.
+pub(crate) fn curve(
+    dcomp: &IDCompositionDesktopDevice,
+    (from, to): (f32, f32),
+    delay: f64,
+    seconds: f64,
+    [a, b, c]: [f32; 3],
+) -> Result<IDCompositionAnimation> {
+    let (d, t) = (to - from, seconds as f32);
+    unsafe {
+        let animation = dcomp.CreateAnimation()?;
+        if delay > 0.0 {
+            animation.AddCubic(0.0, from, 0.0, 0.0, 0.0)?;
+        }
+        animation.AddCubic(delay, from, a * d / t, b * d / (t * t), c * d / (t * t * t))?;
+        animation.End(delay + seconds, to)?;
+        Ok(animation)
+    }
+}
+
 struct Screen {
     hwnd: HWND,
     rect: RECT, // حدود الشاشة بإحداثيات الشاشة الافتراضية
@@ -76,11 +109,21 @@ struct Overlay {
     start: Option<POINT>,
     cursor: POINT,
     magnifier: bool,
+    previous: HWND, // النافذة النشطة قبل الطبقة، ليعود إليها التركيز لحظة الإفلات
     on_done: fn(Frame, Outcome),
+}
+
+/// طبقة انتهى تحديدها وما زالت تخفت: لا تستقبل نقرًا ولا تركيزًا، ويهدمها مؤقت واحد.
+struct Leaving {
+    screens: Vec<Screen>,
+    lights: Vec<IDCompositionVisual2>,
+    dcomp: IDCompositionDesktopDevice,
+    card_at: Instant,
 }
 
 thread_local! {
     static OVERLAY: RefCell<Option<Overlay>> = const { RefCell::new(None) };
+    static LEAVING: RefCell<Option<Leaving>> = const { RefCell::new(None) };
 }
 
 pub fn is_open() -> bool {
@@ -97,26 +140,105 @@ fn with_overlay(f: impl FnOnce(&mut Overlay)) {
     });
 }
 
-/// ينهي التحديد مرة واحدة: يُخرج الطبقة من الحالة أولًا ثم يهدم النوافذ (الهدم يرسل رسائل تعود إلى overlay_proc).
+/// ينهي التحديد مرة واحدة: تبدأ حركة الخروج في المركِّب، ثم تُستدعى on_done فورًا دون انتظارها.
 pub fn finish(outcome: Outcome) {
     let Some(overlay) =
         OVERLAY.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()))
     else {
         return;
     };
+    dismiss();
     let Overlay {
         frame,
         on_done,
         screens,
         dcomp,
+        previous,
         ..
     } = overlay;
+    // التحديد الأصغر من أن يُقرأ يُعامل كالإلغاء: لا خط ضوئي يوحي بأن القراءة بدأت
+    let swept = match outcome {
+        Outcome::Selected(r) | Outcome::Translate(r)
+            if r.right - r.left > crate::MIN_SELECTION
+                && r.bottom - r.top > crate::MIN_SELECTION =>
+        {
+            Some(r)
+        }
+        _ => None,
+    };
+    unsafe {
+        let _ = ReleaseCapture(); // Esc أثناء السحب: الفأرة لم تعد لهذه الطبقة
+        for screen in &screens {
+            // النقر يعبر إلى ما تحت الطبقة أثناء خفوتها
+            let style = GetWindowLongPtrW(screen.hwnd, GWL_EXSTYLE);
+            let through = (WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as isize;
+            SetWindowLongPtrW(screen.hwnd, GWL_EXSTYLE, style | through);
+        }
+        if IsWindowVisible(previous).as_bool() {
+            let _ = SetForegroundWindow(previous);
+        }
+    }
+    let (delay, fade) = match swept {
+        Some(_) => (EXIT_DELAY, EXIT_FADE),
+        None => (0.0, CANCEL_FADE),
+    };
+    let mut lights = Vec::new();
+    let animated = leave(&dcomp, &screens, swept, delay, fade, &mut lights);
+    if let Err(error) = &animated {
+        log!("overlay exit: {error}");
+    }
+    let timer = screens.first().map_or(0, |screen| unsafe {
+        // المؤقت حدّ بقاء الطبقة أيضًا: لا ينتظر القراءة طالت أو قصرت
+        let ms = ((delay + fade) * 1000.0) as u32 + 20;
+        SetTimer(Some(screen.hwnd), TIMER_EXIT, ms, None)
+    });
+    LEAVING.with(|cell| {
+        *cell.borrow_mut() = Some(Leaving {
+            screens,
+            lights,
+            dcomp,
+            card_at: Instant::now() + Duration::from_secs_f64(delay),
+        });
+    });
+    if animated.is_err() || timer == 0 {
+        dismiss();
+    }
+    on_done(frame, outcome);
+}
+
+/// كم يبقى حتى تصل حركة الخروج إلى لحظة خروج البطاقة من مكان التحديد (بالمللي ثانية).
+pub fn card_delay() -> u32 {
+    LEAVING.with(|cell| {
+        cell.borrow().as_ref().map_or(0, |leaving| {
+            leaving
+                .card_at
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u32
+        })
+    })
+}
+
+/// يهدم الطبقة الخارجة إن وُجدت، ويخبر هل كان على الشاشة ما يُهدم.
+pub fn dismiss() -> bool {
+    let Some(leaving) = LEAVING.with(|cell| cell.borrow_mut().take()) else {
+        return false;
+    };
+    let Leaving {
+        screens,
+        lights,
+        dcomp,
+        ..
+    } = leaving;
     unsafe {
         // تفكيك شجرة المرئيات صراحة: بدونه يبقى جهاز DComp وأسطحه حيّة (~45 MB تتراكم مع كل التقاط)
+        for light in &lights {
+            let _ = light.SetContent(None);
+        }
         for screen in &screens {
             let _ = screen.target.SetRoot(None);
             let [root, frozen, dim] = &screen.visuals;
             let _ = root.RemoveAllVisuals();
+            let _ = root.SetEffect(None);
             let _ = frozen.SetContent(None);
             let _ = dim.SetContent(None);
             let _ = dim.SetEffect(None);
@@ -126,9 +248,114 @@ pub fn finish(outcome: Outcome) {
             let _ = DestroyWindow(screen.hwnd);
         }
     }
-    drop((screens, dcomp));
+    drop((screens, lights, dcomp));
     trim();
-    on_done(frame, outcome);
+    true
+}
+
+/// حركة الخروج كلها في المركِّب: خط ضوئي ينزل على المنطقة، ثم تخفت الصورة المجمّدة وتعتيمها معًا.
+fn leave(
+    dcomp: &IDCompositionDesktopDevice,
+    screens: &[Screen],
+    swept: Option<RECT>,
+    delay: f64,
+    fade: f64,
+    lights: &mut Vec<IDCompositionVisual2>,
+) -> Result<()> {
+    unsafe {
+        for screen in screens {
+            let root = &screen.visuals[0];
+            if let Some(selected) = swept {
+                let mut area = RECT::default();
+                // التحديد قد يعبر الشاشات: لكل شاشة جزؤها، والخط على ارتفاع واحد فيها كلها
+                if IntersectRect(&mut area, &selected, &screen.rect).as_bool() {
+                    let light = light(dcomp, screen, selected, area)?;
+                    root.AddVisual(&light.0, false, None)?;
+                    lights.push(light.1);
+                }
+            }
+            let effect = dcomp.CreateEffectGroup()?;
+            effect.SetOpacity(&curve(dcomp, (1.0, 0.0), delay, fade, EASE_OUT)?)?;
+            root.SetEffect(&effect)?;
+        }
+        dcomp.Commit()
+    }
+}
+
+/// الخط الضوئي وذيله المتلاشي فوقه، مقصوصين على جزء التحديد في هذه الشاشة: (الحاوية، المرئي ذو السطح).
+fn light(
+    dcomp: &IDCompositionDesktopDevice,
+    screen: &Screen,
+    selected: RECT,
+    area: RECT,
+) -> Result<(IDCompositionVisual2, IDCompositionVisual2)> {
+    let s = screen.scale;
+    let (w, h) = (area.right - area.left, area.bottom - area.top);
+    let full = (selected.bottom - selected.top) as f32;
+    let trail = (90.0 * s).min(full * 0.6);
+    let (line, glow) = (2.5 * s, 10.0 * s);
+    let band = trail + line + glow;
+    unsafe {
+        let surface = dcomp.CreateSurface(
+            w as u32,
+            band.ceil() as u32,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_ALPHA_MODE_PREMULTIPLIED,
+        )?;
+        let mut at = POINT::default();
+        let dc: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?;
+        dc.SetTransform(&Matrix3x2::translation(at.x as f32, at.y as f32));
+        dc.Clear(Some(&D2D1_COLOR_F::default()));
+        let drawn = (|| -> Result<()> {
+            for (top, bottom, start, end) in
+                [(0.0, trail, 0.0, 0.42), (trail + line, band, 0.42, 0.0)]
+            {
+                let stops = [(0.0, start), (1.0, end)].map(|(position, a)| D2D1_GRADIENT_STOP {
+                    position,
+                    color: D2D1_COLOR_F { a, ..ACCENT },
+                });
+                let stops = (*dc).CreateGradientStopCollection(
+                    &stops,
+                    D2D1_GAMMA_2_2,
+                    D2D1_EXTEND_MODE_CLAMP,
+                )?;
+                let brush = dc.CreateLinearGradientBrush(
+                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: Vector2 { x: 0.0, y: top },
+                        endPoint: Vector2 { x: 0.0, y: bottom },
+                    },
+                    None,
+                    &stops,
+                )?;
+                dc.FillRectangle(&rect_f(0.0, top, w as f32, bottom), &brush);
+            }
+            dc.FillRectangle(
+                &rect_f(0.0, trail, w as f32, trail + line),
+                &dc.CreateSolidColorBrush(&ACCENT, None)?,
+            );
+            Ok(())
+        })();
+        surface.EndDraw()?;
+        drawn?;
+
+        let clip = dcomp.CreateVisual()?;
+        clip.SetOffsetX2((area.left - screen.rect.left) as f32)?;
+        clip.SetOffsetY2((area.top - screen.rect.top) as f32)?;
+        clip.SetClip2(&rect_f(0.0, 0.0, w as f32, h as f32))?;
+        let light = dcomp.CreateVisual()?;
+        light.SetContent(&surface)?;
+        // من خط على الحافة العليا إلى خروج الذيل كله من الحافة السفلى
+        let shift = (selected.top - area.top) as f32;
+        light.SetOffsetY(&curve(
+            dcomp,
+            (shift - trail, shift + full),
+            0.0,
+            SWEEP_SECONDS,
+            EASE_IN_OUT,
+        )?)?;
+        clip.AddVisual(&light, false, None)?;
+        Ok((clip, light))
+    }
 }
 
 /// المستطيل المحدد بإحداثيات الشاشة الافتراضية، من نقطة البدء إلى المؤشر.
@@ -357,13 +584,8 @@ pub fn open(frame: Frame, english: bool, on_done: fn(Frame, Outcome)) -> Result<
             frozen_visual.SetContent(&frozen)?;
             let dim_visual = dcomp.CreateVisual()?;
             dim_visual.SetContent(&dim)?;
-            // ظهور التعتيم بتباطؤ في النهاية (ease-out تكعيبي): 1 - (1 - t/T)^3
-            let fade = dcomp.CreateAnimation()?;
-            let t = FADE_SECONDS as f32;
-            fade.AddCubic(0.0, 0.0, 3.0 / t, -3.0 / (t * t), 1.0 / (t * t * t))?;
-            fade.End(FADE_SECONDS, 1.0)?;
             let effect = dcomp.CreateEffectGroup()?;
-            effect.SetOpacity(&fade)?;
+            effect.SetOpacity(&curve(&dcomp, (0.0, 1.0), 0.0, FADE_SECONDS, EASE_OUT)?)?;
             dim_visual.SetEffect(&effect)?;
             // insertAbove=false مع مرجع فارغ يضع الطبقة فوق أخواتها؛ true يضعها تحتها كلها
             root.AddVisual(&frozen_visual, false, None)?;
@@ -392,6 +614,7 @@ pub fn open(frame: Frame, english: bool, on_done: fn(Frame, Outcome)) -> Result<
             start: None,
             cursor,
             magnifier: false,
+            previous: GetForegroundWindow(),
             on_done,
         };
         overlay.redraw();
@@ -748,6 +971,10 @@ extern "system" fn overlay_proc(
                 }),
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_EXIT => {
+            dismiss();
             LRESULT(0)
         }
         // نبقي كل نافذة على مقاس شاشتها، فلا نقبل المقاس الذي يقترحه Windows عند تغيّر DPI

@@ -1,7 +1,7 @@
 // بطاقة النتيجة العائمة: تظهر قرب المنطقة الملتقطة حين تكون النافذة مخفية، وتؤكد النسخ
 // وتتيح الترجمة أو فتح النافذة، ثم تختفي وحدها. الرسم كالطبقة: Direct2D على سطح DirectComposition.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, time::Instant};
 use windows::{
     Foundation::Numerics::{Matrix3x2, Vector2},
     Win32::{
@@ -19,17 +19,22 @@ use windows::{
     core::{Error, PCWSTR, Result, w},
 };
 
-use crate::overlay::{self, Devices};
+use crate::overlay::{self, Devices, EASE_OUT, curve};
 
 /// WM_MOUSELEAVE غير معرّف في وحدة الرسائل التي نستوردها، وقيمته ثابتة في Windows.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-const FADE_IN: f64 = 0.12;
+const FADE_IN: f64 = 0.16;
 const FADE_OUT: f64 = 0.18;
+const SLIDE: f64 = 0.28; // انزلاق الدخول وتغيّر الحجم والموضع عند update
+const CHECK_DELAY: f64 = 0.14;
+const CHECK_DRAW: f64 = 0.24;
 const STAY_MS: u32 = 4_000;
 const LEAVE_MS: u32 = 2_000;
 const TIMER_STAY: usize = 1;
 const TIMER_FADE: usize = 2;
+const TIMER_ENTER: usize = 3;
+const TIMER_SETTLE: usize = 4;
 const MAX_STATUS: usize = 60;
 
 // كل المقاسات عند 96 DPI ثم تُضرب في DPI الشاشة؛ الأرقام نفسها كما في المواصفة.
@@ -43,6 +48,10 @@ const BUTTON_PAD_X: f32 = 10.0;
 const BUTTON_PAD_Y: f32 = 5.0;
 const BUTTON_GAP: f32 = 8.0;
 const BORDER: f32 = 1.0;
+const CHECK: f32 = 14.0;
+const CHECK_GAP: f32 = 7.0;
+const SLIDE_FROM: f32 = 22.0; // مسافة الدخول من جهة التحديد
+const MARGIN: f32 = 40.0; // هامش النافذة الشفاف فوق البطاقة وتحتها، يتسع للانزلاق
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PillKind {
@@ -184,6 +193,7 @@ struct Layout {
     height: f32,
     status: Label,
     status_at: (f32, f32),
+    check: Option<(f32, f32)>,
     buttons: Vec<Button>,
 }
 
@@ -223,6 +233,7 @@ fn layout(
     dwrite: &IDWriteFactory,
     english: bool,
     status: &str,
+    kind: PillKind,
     actions: PillActions,
     scale: f32,
 ) -> Result<Layout> {
@@ -273,7 +284,11 @@ fn layout(
     let buttons_width: f32 = labels.iter().map(|(_, text)| button_width(text)).sum();
     let gap = GAP * s;
     let buttons_gap = BUTTON_GAP * s * labels.len().saturating_sub(1) as f32;
+    // علامة الصح قبل النص في اتجاه القراءة، للنجاح فقط
+    let check = kind == PillKind::Ok;
+    let check_width = if check { (CHECK + CHECK_GAP) * s } else { 0.0 };
     let width = 2.0 * PAD_X * s
+        + check_width
         + status.width
         + if labels.is_empty() {
             0.0
@@ -282,9 +297,9 @@ fn layout(
         };
 
     let status_x = if english {
-        PAD_X * s
+        PAD_X * s + check_width
     } else {
-        width - PAD_X * s - status.width
+        width - PAD_X * s - check_width - status.width
     };
     let mut buttons = Vec::with_capacity(labels.len());
     // العربية تُعكس الصف كله: الحالة في اليمين والأزرار إلى يسارها.
@@ -313,9 +328,33 @@ fn layout(
         width,
         height,
         status_at: (status_x, (height - status.height) / 2.0),
+        check: check.then(|| {
+            let x = if english {
+                PAD_X * s
+            } else {
+                width - (PAD_X + CHECK) * s
+            };
+            (x, (height - CHECK * s) / 2.0)
+        }),
         status,
         buttons,
     })
+}
+
+/// محتوى البطاقة (النص والأزرار) على سطح معتم بلون البطاقة، فيظهر الجديد فوق القديم بلا شفافية بينهما.
+struct Face {
+    surface: IDCompositionSurface,
+    visual: IDCompositionVisual2,
+    check: Option<IDCompositionVisual2>,
+    shift: f32, // العربية: المحتوى محاذٍ لحافة السطح اليمنى حين يكون السطح أعرض من البطاقة
+}
+
+/// لوح البطاقة: حدّ ثم داخل مقصوصان بزوايا مدوّرة، والمركِّب يحرّك حوافهما فيتغير الحجم بلا إعادة رسم.
+struct Plate {
+    border: IDCompositionVisual2,
+    fill: IDCompositionVisual2,
+    inner: IDCompositionVisual2,
+    content: IDCompositionVisual2,
 }
 
 struct Pill {
@@ -323,9 +362,16 @@ struct Pill {
     devices: Devices,
     target: IDCompositionTarget,
     root: IDCompositionVisual2,
-    visual: IDCompositionVisual2,
+    card: IDCompositionVisual2,
     effect: IDCompositionEffectGroup,
-    surface: IDCompositionSurface,
+    plate: Plate,
+    face: Face,
+    theme: Theme,
+    canvas: RECT, // النافذة كلها بإحداثيات الشاشة؛ البطاقة جزء منها والباقي شفاف يعبره النقر
+    from: D2D_RECT_F, // البطاقة قبل آخر تغيّر وبعده، بإحداثيات النافذة
+    to: D2D_RECT_F,
+    moved: Instant,
+    slide: f32, // إزاحة الدخول والخروج: سالبة إن كان التحديد فوق البطاقة
     anchor: RECT,
     work: RECT,
     scale: f32,
@@ -335,7 +381,7 @@ struct Pill {
     on_click: fn(PillButton),
     hovered: Option<PillButton>,
     tracking: bool,
-    fading: bool,
+    fading: Option<Instant>,
 }
 
 thread_local! {
@@ -384,40 +430,28 @@ pub fn update(status: &str, kind: PillKind, actions: PillActions) {
     });
 }
 
-/// مكوّنات شجرة المرئيات قبل تجميعها في البطاقة؛ فشل أي منها لا يترك نافذة معلّقة.
-struct Parts {
-    surface: IDCompositionSurface,
-    root: IDCompositionVisual2,
-    visual: IDCompositionVisual2,
-    effect: IDCompositionEffectGroup,
-    target: IDCompositionTarget,
+/// تقدّم EASE_OUT بعد مضيّ وقت، لنعرف أين وصلت حركة يشغّلها المركِّب إن قوطعت.
+fn progress(since: Instant, seconds: f64) -> f32 {
+    let left = 1.0 - (since.elapsed().as_secs_f64() / seconds).min(1.0) as f32;
+    1.0 - left * left * left
 }
 
-fn setup(devices: &Devices, hwnd: HWND, width: i32, height: i32) -> Result<Parts> {
-    unsafe {
-        let surface = devices.dcomp.CreateSurface(
-            width as u32,
-            height as u32,
-            DXGI_FORMAT_B8G8R8A8_UNORM,
-            DXGI_ALPHA_MODE_PREMULTIPLIED,
-        )?;
-        let root = devices.dcomp.CreateVisual()?;
-        let visual = devices.dcomp.CreateVisual()?;
-        visual.SetContent(&surface)?;
-        root.AddVisual(&visual, false, None)?;
-        // الشفافية على مجموعة تأثير كما في الطبقة: Visual2 نفسه لا يملك خاصية opacity.
-        let effect = devices.dcomp.CreateEffectGroup()?;
-        visual.SetEffect(&effect)?;
-        let target = devices.dcomp.CreateTargetForHwnd(hwnd, true)?;
-        target.SetRoot(&root)?;
-        Ok(Parts {
-            surface,
-            root,
-            visual,
-            effect,
-            target,
-        })
-    }
+fn mix(from: D2D_RECT_F, to: D2D_RECT_F, p: f32) -> D2D_RECT_F {
+    rect_f(
+        from.left + (to.left - from.left) * p,
+        from.top + (to.top - from.top) * p,
+        from.right + (to.right - from.right) * p,
+        from.bottom + (to.bottom - from.bottom) * p,
+    )
+}
+
+/// البطاقة بإحداثيات النافذة، بمقاسها الكسري كما حُسب.
+fn card_rect(rect: RECT, canvas: RECT, layout: &Layout) -> D2D_RECT_F {
+    let (left, top) = (
+        (rect.left - canvas.left) as f32,
+        (rect.top - canvas.top) as f32,
+    );
+    rect_f(left, top, left + layout.width, top + layout.height)
 }
 
 fn create(
@@ -431,64 +465,153 @@ fn create(
     let devices = overlay::devices()?;
     let (work, scale) = monitor(anchor)?;
     let status = truncate_status(status, MAX_STATUS);
-    let layout = layout(&devices.dwrite, english, &status, actions, scale)?;
+    let layout = layout(&devices.dwrite, english, &status, kind, actions, scale)?;
     let (width, height) = (layout.width.ceil() as i32, layout.height.ceil() as i32);
     let gap = (GAP * scale).round() as i32;
     let rect = place(anchor, width, height, work, gap);
+    // النافذة ثابتة بعرض مساحة العمل: لو تغيّر موضعها مع الحركة لقفزت البطاقة إطارًا بين DWM والمركِّب
+    let margin = (MARGIN * scale) as i32;
+    let canvas = RECT {
+        left: work.left,
+        top: rect.top - margin,
+        right: work.right,
+        bottom: rect.bottom + margin,
+    };
+    let slide = SLIDE_FROM * scale * if rect.bottom <= anchor.top { 1.0 } else { -1.0 };
+    let theme = theme();
+    let to = card_rect(rect, canvas, &layout);
 
-    let class = register_class();
-    let hwnd = unsafe {
-        CreateWindowExW(
+    unsafe {
+        let root = devices.dcomp.CreateVisual()?;
+        let card = devices.dcomp.CreateVisual()?;
+        // الشفافية على مجموعة تأثير كما في الطبقة: Visual2 نفسه لا يملك خاصية opacity.
+        let effect = devices.dcomp.CreateEffectGroup()?;
+        card.SetEffect(&effect)?;
+        root.AddVisual(&card, false, None)?;
+        let plate = Plate {
+            border: devices.dcomp.CreateVisual()?,
+            fill: devices.dcomp.CreateVisual()?,
+            inner: devices.dcomp.CreateVisual()?,
+            content: devices.dcomp.CreateVisual()?,
+        };
+        plate.border.AddVisual(&plate.fill, false, None)?;
+        plate.inner.AddVisual(&plate.content, false, None)?;
+        card.AddVisual(&plate.border, false, None)?;
+        card.AddVisual(&plate.inner, false, None)?;
+        for visual in [&plate.border, &plate.inner] {
+            visual.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
+        }
+        let face = face(&devices.dcomp, &layout, to, english, scale)?;
+        plate.content.AddVisual(&face.visual, false, None)?;
+
+        let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-            class,
+            register_class(),
             w!("OCR"),
             WS_POPUP,
-            rect.left,
-            rect.top,
-            width,
-            height,
+            canvas.left,
+            canvas.top,
+            canvas.right - canvas.left,
+            canvas.bottom - canvas.top,
             None,
             None,
             None,
             None,
-        )?
-    };
-
-    let parts = setup(&devices, hwnd, width, height).inspect_err(|_| unsafe {
-        // فشل الإعداد بعد إنشاء النافذة: لا نتركها بلا تفكيك.
-        let _ = DestroyWindow(hwnd);
-    })?;
-
-    let pill = Pill {
-        hwnd,
-        devices,
-        target: parts.target,
-        root: parts.root,
-        visual: parts.visual,
-        effect: parts.effect,
-        surface: parts.surface,
-        anchor,
-        work,
-        scale,
-        english,
-        kind,
-        layout,
-        on_click,
-        hovered: None,
-        tracking: false,
-        fading: false,
-    };
-    let result = pill.draw().and_then(|()| pill.fade_in());
-    if let Err(error) = result {
-        teardown(pill);
-        return Err(error);
-    }
-    PILL.with(|cell| *cell.borrow_mut() = Some(pill));
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(Some(hwnd), TIMER_STAY, STAY_MS, None);
+        )?;
+        let target = devices
+            .dcomp
+            .CreateTargetForHwnd(hwnd, true)
+            .and_then(|target| target.SetRoot(&root).map(|()| target))
+            .inspect_err(|_| {
+                // فشل الإعداد بعد إنشاء النافذة: لا نتركها بلا تفكيك.
+                let _ = DestroyWindow(hwnd);
+            })?;
+        let pill = Pill {
+            hwnd,
+            devices,
+            target,
+            root,
+            card,
+            effect,
+            plate,
+            face,
+            theme,
+            canvas,
+            from: to,
+            to,
+            moved: Instant::now(),
+            slide,
+            anchor,
+            work,
+            scale,
+            english,
+            kind,
+            layout,
+            on_click,
+            hovered: None,
+            tracking: false,
+            fading: None,
+        };
+        if let Err(error) = pill.draw().and_then(|()| pill.shape()) {
+            teardown(pill);
+            return Err(error);
+        }
+        PILL.with(|cell| *cell.borrow_mut() = Some(pill));
+        // القراءة قد تسبق الخط الضوئي؛ البطاقة تخرج حين يصل آخر التحديد
+        let delay = overlay::card_delay();
+        if delay == 0 || SetTimer(Some(hwnd), TIMER_ENTER, delay, None) == 0 {
+            with_pill(|pill| pill.enter());
+        }
     }
     Ok(())
+}
+
+/// سطح المحتوى يغطي البطاقة قبل التغيّر وبعده، فلا يظهر المحتوى القديم من جانب الجديد أثناءه.
+fn face(
+    dcomp: &IDCompositionDesktopDevice,
+    layout: &Layout,
+    from: D2D_RECT_F,
+    english: bool,
+    scale: f32,
+) -> Result<Face> {
+    let width = layout.width.max(from.right - from.left).ceil();
+    let height = layout.height.max(from.bottom - from.top).ceil();
+    let shift = if english { 0.0 } else { width - layout.width };
+    unsafe {
+        let surface = dcomp.CreateSurface(
+            width as u32,
+            height as u32,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_ALPHA_MODE_PREMULTIPLIED,
+        )?;
+        let visual = dcomp.CreateVisual()?;
+        visual.SetContent(&surface)?;
+        // المحتوى معلّق بالحافة التي يبدأ منها النص: اليسرى بالإنجليزية واليمنى بالعربية
+        visual.SetOffsetX2(if english { 0.0 } else { -width })?;
+        let check = match layout.check {
+            Some((x, y)) => {
+                let check = dcomp.CreateVisual()?;
+                check.SetOffsetX2(x + shift)?;
+                check.SetOffsetY2(y)?;
+                let side = CHECK * scale;
+                let clip = dcomp.CreateRectangleClip()?;
+                clip.SetTop2(0.0)?;
+                clip.SetBottom2(side)?;
+                clip.SetLeft2(0.0)?;
+                clip.SetRight2(0.0)?;
+                check.SetClip(&clip)?;
+                visual.AddVisual(&check, false, None)?;
+                Some(check)
+            }
+            None => None,
+        };
+        Ok(Face {
+            surface,
+            visual,
+            check,
+            shift,
+        })
+    }
 }
 
 /// تفكيك شجرة المرئيات صراحة كما في الطبقة، ثم إعادة ذاكرة التعريف للاستخدام القادم.
@@ -496,10 +619,18 @@ fn teardown(pill: Pill) {
     unsafe {
         let _ = KillTimer(Some(pill.hwnd), TIMER_STAY);
         let _ = KillTimer(Some(pill.hwnd), TIMER_FADE);
+        let _ = KillTimer(Some(pill.hwnd), TIMER_ENTER);
+        let _ = KillTimer(Some(pill.hwnd), TIMER_SETTLE);
         let _ = pill.target.SetRoot(None);
         let _ = pill.root.RemoveAllVisuals();
-        let _ = pill.visual.SetContent(None);
-        let _ = pill.visual.SetEffect(None);
+        let _ = pill.card.RemoveAllVisuals();
+        let _ = pill.card.SetEffect(None);
+        let _ = pill.plate.fill.SetContent(None);
+        let _ = pill.plate.content.RemoveAllVisuals();
+        let _ = pill.face.visual.SetContent(None);
+        if let Some(check) = &pill.face.check {
+            let _ = check.SetContent(None);
+        }
         let _ = pill.devices.dcomp.Commit();
         let _ = DestroyWindow(pill.hwnd);
     }
@@ -507,39 +638,179 @@ fn teardown(pill: Pill) {
     overlay::trim();
 }
 
-/// إغلاق البطاقة إن كانت ظاهرة.
-pub fn close() {
+/// إغلاق فوري (قبل التقاط جديد)، ويخبر هل كانت بطاقة تُغلق.
+pub fn close() -> bool {
     let Some(pill) = PILL.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()))
     else {
-        return;
+        return false;
     };
     teardown(pill);
+    true
+}
+
+/// خروج بالحركة نفسها التي تنهي مدة البقاء.
+pub fn dismiss() {
+    let mut armed = true;
+    with_pill(|pill| armed = pill.fade_out());
+    if !armed {
+        // بلا مؤقت إغلاق تبقى البطاقة شفافة تمامًا، فنغلقها فورًا.
+        close();
+    }
 }
 
 impl Pill {
-    fn fade_in(&self) -> Result<()> {
-        let t = FADE_IN as f32;
-        unsafe {
-            let fade = self.devices.dcomp.CreateAnimation()?;
-            // تباطؤ في النهاية: 1 - (1 - t/T)^3 كما في الطبقة
-            fade.AddCubic(0.0, 0.0, 3.0 / t, -3.0 / (t * t), 1.0 / (t * t * t))?;
-            fade.End(FADE_IN, 1.0)?;
-            self.effect.SetOpacity(&fade)?;
-            self.devices.dcomp.Commit()?;
-        }
-        Ok(())
+    fn dcomp(&self) -> &IDCompositionDesktopDevice {
+        &self.devices.dcomp
     }
 
-    fn fade_out(&self) -> Result<()> {
-        let t = FADE_OUT as f32;
-        unsafe {
-            let fade = self.devices.dcomp.CreateAnimation()?;
-            fade.AddCubic(0.0, 1.0, -3.0 / t, 3.0 / (t * t), -1.0 / (t * t * t))?;
-            fade.End(FADE_OUT, 0.0)?;
-            self.effect.SetOpacity(&fade)?;
-            self.devices.dcomp.Commit()?;
+    /// حدود النافذة الفعلية للرسم والنقر معًا: البطاقة وحدها، فيعبر النقر حولها.
+    /// أثناء الحركة تتسع لمسارها كي لا يُقص طرفها، ثم يعيدها TIMER_SETTLE.
+    fn bound(&self, moving: bool) {
+        let (from, to) = (self.from, self.to);
+        let mut area = to;
+        if moving {
+            area = rect_f(
+                from.left.min(to.left),
+                from.top.min(to.top) + self.slide.min(0.0),
+                from.right.max(to.right),
+                from.bottom.max(to.bottom) + self.slide.max(0.0),
+            );
         }
-        Ok(())
+        unsafe {
+            let region = CreateRectRgn(
+                area.left.floor() as i32,
+                area.top.floor() as i32,
+                area.right.ceil() as i32,
+                area.bottom.ceil() as i32,
+            );
+            SetWindowRgn(self.hwnd, Some(region), false);
+            if moving {
+                let ms = (SLIDE * 1000.0) as u32 + 20;
+                SetTimer(Some(self.hwnd), TIMER_SETTLE, ms, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);
+            }
+        }
+    }
+
+    /// يحرّك اللوح من from إلى to: الحدّ والداخل بزواياهما، والمحتوى مع حافته.
+    fn shape(&self) -> Result<()> {
+        let (from, to, dcomp) = (self.from, self.to, self.dcomp());
+        let border = BORDER * self.scale;
+        unsafe {
+            let (left, top) = (from.left.min(to.left), from.top.min(to.top));
+            let size = (
+                (from.right.max(to.right) - left).ceil() as u32,
+                (from.bottom.max(to.bottom) - top).ceil() as u32,
+            );
+            let surface = dcomp.CreateSurface(
+                size.0,
+                size.1,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )?;
+            let mut at = POINT::default();
+            let dc: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?;
+            dc.Clear(Some(&self.theme.border));
+            surface.EndDraw()?;
+            self.plate.fill.SetContent(&surface)?;
+            self.plate.fill.SetOffsetX2(left)?;
+            self.plate.fill.SetOffsetY2(top)?;
+
+            let run = |a: f32, b: f32| curve(dcomp, (a, b), 0.0, SLIDE, EASE_OUT);
+            for (visual, inset) in [(&self.plate.border, 0.0), (&self.plate.inner, border)] {
+                let clip = dcomp.CreateRectangleClip()?;
+                clip.SetLeft(&run(from.left + inset, to.left + inset)?)?;
+                clip.SetTop(&run(from.top + inset, to.top + inset)?)?;
+                clip.SetRight(&run(from.right - inset, to.right - inset)?)?;
+                clip.SetBottom(&run(from.bottom - inset, to.bottom - inset)?)?;
+                let radius = RADIUS * self.scale - inset;
+                clip.SetTopLeftRadiusX2(radius)?;
+                clip.SetTopLeftRadiusY2(radius)?;
+                clip.SetTopRightRadiusX2(radius)?;
+                clip.SetTopRightRadiusY2(radius)?;
+                clip.SetBottomLeftRadiusX2(radius)?;
+                clip.SetBottomLeftRadiusY2(radius)?;
+                clip.SetBottomRightRadiusX2(radius)?;
+                clip.SetBottomRightRadiusY2(radius)?;
+                visual.SetClip(&clip)?;
+            }
+            let (start, end) = if self.english {
+                (from.left, to.left)
+            } else {
+                (from.right, to.right)
+            };
+            self.plate.content.SetOffsetX(&run(start, end)?)?;
+            self.plate.content.SetOffsetY(&run(from.top, to.top)?)
+        }
+    }
+
+    /// يرسم المركِّب علامة الصح بكشفها من اليسار إلى اليمين، وهو اتجاه كتابتها.
+    fn draw_check(&self, delay: f64) -> Result<()> {
+        let Some(check) = &self.face.check else {
+            return Ok(());
+        };
+        let (dcomp, side) = (self.dcomp(), CHECK * self.scale);
+        unsafe {
+            let clip = dcomp.CreateRectangleClip()?;
+            clip.SetTop2(0.0)?;
+            clip.SetBottom2(side)?;
+            clip.SetLeft2(0.0)?;
+            clip.SetRight(&curve(dcomp, (0.0, side), delay, CHECK_DRAW, EASE_OUT)?)?;
+            check.SetClip(&clip)
+        }
+    }
+
+    /// تخرج البطاقة من جهة التحديد إلى موضعها، وتبدأ مدة بقائها.
+    fn enter(&mut self) {
+        self.bound(true);
+        let result: Result<()> = (|| unsafe {
+            let dcomp = self.dcomp();
+            self.card
+                .SetOffsetY(&curve(dcomp, (self.slide, 0.0), 0.0, SLIDE, EASE_OUT)?)?;
+            self.effect
+                .SetOpacity(&curve(dcomp, (0.0, 1.0), 0.0, FADE_IN, EASE_OUT)?)?;
+            self.draw_check(CHECK_DELAY)?;
+            dcomp.Commit()
+        })();
+        if let Err(error) = result {
+            log!("pill enter: {error}");
+        }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_ENTER);
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(Some(self.hwnd), TIMER_STAY, STAY_MS, None);
+        }
+    }
+
+    /// تعود نحو التحديد وهي تخفت؛ false إن تعذّر مؤقت الإغلاق.
+    fn fade_out(&mut self) -> bool {
+        if self.fading.is_some() {
+            return true;
+        }
+        self.fading = Some(Instant::now());
+        self.bound(true);
+        let result: Result<()> = (|| unsafe {
+            let dcomp = self.dcomp();
+            self.effect
+                .SetOpacity(&curve(dcomp, (1.0, 0.0), 0.0, FADE_OUT, EASE_OUT)?)?;
+            let end = self.slide / 2.0;
+            self.card
+                .SetOffsetY(&curve(dcomp, (0.0, end), 0.0, FADE_OUT, EASE_OUT)?)?;
+            dcomp.Commit()
+        })();
+        if let Err(error) = result {
+            log!("pill fade: {error}");
+        }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_STAY);
+            SetTimer(
+                Some(self.hwnd),
+                TIMER_FADE,
+                (FADE_OUT * 1000.0) as u32,
+                None,
+            ) != 0
+        }
     }
 
     fn update(&mut self, status: &str, kind: PillKind, actions: PillActions) -> Result<()> {
@@ -548,55 +819,58 @@ impl Pill {
             &self.devices.dwrite,
             self.english,
             &status,
+            kind,
             actions,
             self.scale,
         )?;
         let (width, height) = (layout.width.ceil() as i32, layout.height.ceil() as i32);
-        let old = unsafe {
-            let mut rect = RECT::default();
-            let _ = GetWindowRect(self.hwnd, &mut rect);
-            rect
-        };
-        let resized = (old.right - old.left) != width || (old.bottom - old.top) != height;
+        let gap = (GAP * self.scale).round() as i32;
+        let mut rect = place(self.anchor, width, height, self.work, gap);
+        // النافذة لا تتحرك، فتبقى البطاقة في الجهة نفسها من التحديد
+        rect.top = rect.top.clamp(
+            self.canvas.top,
+            (self.canvas.bottom - height).max(self.canvas.top),
+        );
+        // قد يصل التحديث أثناء تغيّر سابق، فنبدأ من حيث وصل لا من نهايته
+        let from = mix(self.from, self.to, progress(self.moved, SLIDE));
+        let face = face(self.dcomp(), &layout, from, self.english, self.scale)?;
+        let old = std::mem::replace(&mut self.face, face);
+        self.from = from;
+        self.to = card_rect(rect, self.canvas, &layout);
+        self.moved = Instant::now();
         self.layout = layout;
         self.kind = kind;
         self.hovered = None;
-        if resized {
-            let surface = unsafe {
-                let surface = self.devices.dcomp.CreateSurface(
-                    width as u32,
-                    height as u32,
-                    DXGI_FORMAT_B8G8R8A8_UNORM,
-                    DXGI_ALPHA_MODE_PREMULTIPLIED,
-                )?;
-                self.visual.SetContent(&surface)?;
-                surface
-            };
-            self.surface = surface;
-            let gap = (GAP * self.scale).round() as i32;
-            let rect = place(self.anchor, width, height, self.work, gap);
-            unsafe {
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    None,
-                    rect.left,
-                    rect.top,
-                    width,
-                    height,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                );
-            }
-        }
-        // إن جاء التحديث أثناء التلاشي نُعيد الظهور بدل أن يختفي تحت النص الجديد.
+        self.theme = theme();
+        self.draw()?;
         unsafe {
-            if self.fading {
-                let _ = self.effect.SetOpacity2(1.0);
+            let content = &self.plate.content;
+            // يبقى القديم وحده تحت الجديد حتى يغطيه؛ ما قبله لم يعد يظهر
+            content.RemoveAllVisuals()?;
+            content.AddVisual(&old.visual, false, None)?;
+            content.AddVisual(&self.face.visual, false, None)?;
+            let dcomp = &self.devices.dcomp;
+            let effect = dcomp.CreateEffectGroup()?;
+            effect.SetOpacity(&curve(dcomp, (0.0, 1.0), 0.0, FADE_OUT, EASE_OUT)?)?;
+            self.face.visual.SetEffect(&effect)?;
+            self.bound(true);
+            self.shape()?;
+            self.draw_check(CHECK_DELAY)?;
+            // إن جاء التحديث أثناء التلاشي نُعيد الظهور من حيث وصل بدل أن تختفي تحت النص الجديد.
+            if let Some(since) = self.fading.take() {
+                let p = progress(since, FADE_OUT);
+                let _ = KillTimer(Some(self.hwnd), TIMER_FADE);
+                self.effect
+                    .SetOpacity(&curve(dcomp, (1.0 - p, 1.0), 0.0, FADE_IN, EASE_OUT)?)?;
+                self.card.SetOffsetY(&curve(
+                    dcomp,
+                    (self.slide / 2.0 * p, 0.0),
+                    0.0,
+                    FADE_IN,
+                    EASE_OUT,
+                )?)?;
             }
-        }
-        self.fading = false;
-        self.redraw();
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), TIMER_FADE);
+            dcomp.Commit()?;
             SetTimer(Some(self.hwnd), TIMER_STAY, STAY_MS, None);
         }
         Ok(())
@@ -614,38 +888,64 @@ impl Pill {
     fn draw(&self) -> Result<()> {
         unsafe {
             let mut at = POINT::default();
-            let dc: ID2D1DeviceContext = self.surface.BeginDraw(None, &mut at)?;
+            let dc: ID2D1DeviceContext = self.face.surface.BeginDraw(None, &mut at)?;
             let result = self.draw_card(&dc, at);
-            let ended = self.surface.EndDraw();
-            result.and(ended)
+            let ended = self.face.surface.EndDraw();
+            result.and(ended)?;
+            match &self.face.check {
+                Some(check) => self.paint_check(check),
+                None => Ok(()),
+            }
+        }
+    }
+
+    fn paint_check(&self, check: &IDCompositionVisual2) -> Result<()> {
+        let side = CHECK * self.scale;
+        unsafe {
+            let surface = self.dcomp().CreateSurface(
+                side.ceil() as u32,
+                side.ceil() as u32,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+                DXGI_ALPHA_MODE_PREMULTIPLIED,
+            )?;
+            let mut at = POINT::default();
+            let dc: ID2D1DeviceContext = surface.BeginDraw(None, &mut at)?;
+            let drawn = (|| -> Result<()> {
+                dc.SetTransform(&Matrix3x2::translation(at.x as f32, at.y as f32));
+                dc.Clear(Some(&D2D1_COLOR_F::default()));
+                let round = dc.GetFactory()?.CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES {
+                        startCap: D2D1_CAP_STYLE_ROUND,
+                        endCap: D2D1_CAP_STYLE_ROUND,
+                        ..Default::default()
+                    },
+                    None,
+                )?;
+                let ink = dc.CreateSolidColorBrush(&self.theme.ok, None)?;
+                let [a, b, c] = [(0.12, 0.54), (0.38, 0.8), (0.88, 0.22)].map(|(x, y)| Vector2 {
+                    x: x * side,
+                    y: y * side,
+                });
+                for (from, to) in [(a, b), (b, c)] {
+                    dc.DrawLine(from, to, &ink, 1.8 * self.scale, &round);
+                }
+                Ok(())
+            })();
+            surface.EndDraw()?;
+            drawn?;
+            check.SetContent(&surface)
         }
     }
 
     fn draw_card(&self, dc: &ID2D1DeviceContext, at: POINT) -> Result<()> {
         unsafe {
-            dc.SetTransform(&Matrix3x2::translation(at.x as f32, at.y as f32));
-            dc.Clear(Some(&D2D1_COLOR_F::default()));
-            let theme = theme();
+            dc.SetTransform(&Matrix3x2::translation(
+                at.x as f32 + self.face.shift,
+                at.y as f32,
+            ));
+            let theme = self.theme;
             let s = self.scale;
-            let (width, height) = (self.layout.width, self.layout.height);
-            let card = rect_f(
-                BORDER * s / 2.0,
-                BORDER * s / 2.0,
-                width - BORDER * s / 2.0,
-                height - BORDER * s / 2.0,
-            );
-            let rounded = D2D1_ROUNDED_RECT {
-                rect: card,
-                radiusX: RADIUS * s,
-                radiusY: RADIUS * s,
-            };
-            dc.FillRoundedRectangle(&rounded, &dc.CreateSolidColorBrush(&theme.surface, None)?);
-            dc.DrawRoundedRectangle(
-                &rounded,
-                &dc.CreateSolidColorBrush(&theme.border, None)?,
-                BORDER * s,
-                None,
-            );
+            dc.Clear(Some(&theme.surface));
 
             let status = match self.kind {
                 PillKind::Ok => theme.ok,
@@ -694,8 +994,15 @@ impl Pill {
         }
     }
 
+    /// نقطة الرسالة بإحداثيات البطاقة في موضعها النهائي، كما حُسبت مستطيلات الأزرار.
+    fn card_point(&self, lparam: LPARAM) -> (f32, f32) {
+        let x = (lparam.0 & 0xFFFF) as i16 as f32;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+        (x - self.to.left, y - self.to.top)
+    }
+
     fn pause(&mut self) {
-        if !self.fading {
+        if self.fading.is_none() {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_STAY);
             }
@@ -708,7 +1015,7 @@ impl Pill {
         if changed {
             self.redraw();
         }
-        if !self.fading {
+        if self.fading.is_none() {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_STAY);
                 SetTimer(Some(self.hwnd), TIMER_STAY, LEAVE_MS, None);
@@ -748,15 +1055,7 @@ fn register_class() -> PCWSTR {
     name
 }
 
-fn client_point(lparam: LPARAM) -> POINT {
-    POINT {
-        x: (lparam.0 & 0xFFFF) as i16 as i32,
-        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-    }
-}
-
-fn point_in(rect: D2D_RECT_F, point: POINT) -> bool {
-    let (x, y) = (point.x as f32, point.y as f32);
+fn point_in(rect: D2D_RECT_F, (x, y): (f32, f32)) -> bool {
     x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
 }
 
@@ -765,8 +1064,8 @@ extern "system" fn pill_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         // النقر لا يسحب التركيز من برنامج المستخدم.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
-            let point = client_point(lparam);
             with_pill(|pill| {
+                let point = pill.card_point(lparam);
                 pill.pause();
                 if !pill.tracking {
                     pill.tracking = true;
@@ -798,9 +1097,9 @@ extern "system" fn pill_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let point = client_point(lparam);
             let mut clicked = None;
             with_pill(|pill| {
+                let point = pill.card_point(lparam);
                 clicked = pill
                     .layout
                     .buttons
@@ -817,32 +1116,23 @@ extern "system" fn pill_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: L
         }
         WM_TIMER => {
             match wparam.0 {
+                TIMER_ENTER => with_pill(|pill| pill.enter()),
+                TIMER_SETTLE => with_pill(|pill| pill.bound(false)),
                 TIMER_STAY => {
-                    let mut fade = false;
-                    with_pill(|pill| {
-                        if pill.tracking {
-                            // الفأرة داخل البطاقة: المؤقت توقّف فعليًا، فلا نُخفي ما يقرؤه المستخدم.
-                            unsafe {
-                                SetTimer(Some(hwnd), TIMER_STAY, LEAVE_MS, None);
-                            }
-                        } else if !pill.fading {
-                            pill.fading = true;
-                            if let Err(error) = pill.fade_out() {
-                                log!("pill fade: {error}");
-                            }
-                            fade = true;
+                    let mut inside = false;
+                    with_pill(|pill| inside = pill.tracking);
+                    if inside {
+                        // الفأرة داخل البطاقة: المؤقت توقّف فعليًا، فلا نُخفي ما يقرؤه المستخدم.
+                        unsafe {
+                            SetTimer(Some(hwnd), TIMER_STAY, LEAVE_MS, None);
                         }
-                    });
-                    if fade
-                        && unsafe {
-                            SetTimer(Some(hwnd), TIMER_FADE, (FADE_OUT * 1000.0) as u32, None)
-                        } == 0
-                    {
-                        // بلا مؤقت إغلاق تبقى البطاقة شفافة تمامًا، فنغلقها فورًا.
-                        close();
+                    } else {
+                        dismiss();
                     }
                 }
-                TIMER_FADE => close(),
+                TIMER_FADE => {
+                    close();
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -864,6 +1154,20 @@ mod tests {
             right: 0,
             bottom: 1040,
         }
+    }
+
+    #[test]
+    fn interrupted_morph_resumes_from_where_it_is() {
+        let (from, to) = (
+            rect_f(0.0, 0.0, 100.0, 40.0),
+            rect_f(-50.0, 0.0, 150.0, 40.0),
+        );
+        let done = Instant::now() - std::time::Duration::from_secs(1);
+        let end = mix(from, to, progress(done, SLIDE));
+        assert_eq!((end.left, end.right), (-50.0, 150.0));
+        let half = mix(from, to, 0.5);
+        assert_eq!((half.left, half.right), (-25.0, 125.0));
+        assert!(progress(Instant::now(), SLIDE) < 0.2);
     }
 
     #[test]
