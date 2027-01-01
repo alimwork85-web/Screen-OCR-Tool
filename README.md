@@ -2,7 +2,7 @@
 
 <img src="docs/banner.svg" alt="OCR Tool" width="100%">
 
-![version](https://img.shields.io/badge/version-3.1.0-E5352B)
+![version](https://img.shields.io/badge/version-3.2.0-E5352B)
 ![platform](https://img.shields.io/badge/platform-Windows%2011-0F0F0F)
 ![rust](https://img.shields.io/badge/Rust-Tauri%202-B7410E)
 ![ocr](https://img.shields.io/badge/OCR-Windows%20OCR-0F0F0F)
@@ -75,7 +75,7 @@ The background part (tray, hotkeys, overlay, OCR) is plain Win32 and does not lo
 
 <h2><img src="docs/headings/h2-usage-en.svg" alt="Usage" width="100%"></h2>
 
-1. Run `OCR-Tool-3.1.0-windows.exe`. It settles in the notification area (you may need the `^` arrow to see hidden icons).
+1. Run `OCR-Tool-3.2.0-windows.exe`. It settles in the notification area (you may need the `^` arrow to see hidden icons).
 2. Press `Ctrl+Shift+X` from any app.
 3. Drag to select the area containing the text. Press `Esc` to cancel.
 4. Paste (`Ctrl+V`) anywhere. The text is on your clipboard.
@@ -92,7 +92,7 @@ The background part (tray, hotkeys, overlay, OCR) is plain Win32 and does not lo
 
 <h3><img src="docs/headings/h3-prebuilt-en.svg" alt="Option 1: the prebuilt app" width="100%"></h3>
 
-Download `OCR-Tool-3.1.0-windows.exe` from the [releases page](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest), put it in any folder, and run it. Nothing to install or unpack.
+Download `OCR-Tool-3.2.0-windows.exe` from the [releases page](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest), put it in any folder, and run it. Nothing to install or unpack.
 
 <h3><img src="docs/headings/h3-build-en.svg" alt="Build the EXE yourself" width="100%"></h3>
 
@@ -118,12 +118,11 @@ cargo test
 v3/core/src/main.rs        background core: tray, hotkeys, capture flow, history
 v3/core/src/overlay.rs     selection overlay (Direct2D + DirectComposition, per monitor)
 v3/core/src/pill.rs        floating result card
-v3/core/src/ocr.rs         Windows OCR, line ordering for mixed Arabic/English, Tesseract fallback
+v3/core/src/ocr.rs         Windows OCR, line ordering for mixed Arabic/English, table extraction, Tesseract fallback
 v3/core/src/translate.rs   translation: Google first, then local Ollama
 v3/core/src/ai.rs          accurate read with a local Ollama vision model
 v3/core/src/window.rs      the window process (Tauri 2 + WebView2)
 v3/core/ui/                the window's page (HTML, CSS, JS) and the Tajawal font
-ocr_tool.py                version 2.4.1 (Python), kept for reference
 ```
 
 <h2><img src="docs/headings/h2-trouble-en.svg" alt="Troubleshooting" width="100%"></h2>
@@ -155,6 +154,11 @@ ocr_tool.py                version 2.4.1 (Python), kept for reference
 | 70 s after closing the window | the window process and WebView2 have exited |
 
 <h2><img src="docs/headings/h2-new-en.svg" alt="What's new" width="100%"></h2>
+
+## What's new in 3.2.0
+
+- **Copy text as table:** Windows OCR now detects multi-column tables from word positions (respecting Arabic RTL column order and empty cells) and formats them as tab-separated values ready to paste into Excel, Word, or Sheets. A **Table** button appears on the floating result card when a table is detected, and a **Copy as table** button is always available in the window.
+- **Cleaner repository & licenses:** removed the unused 72 MB `vendor/tesseract/` binaries and archived v2.4.1 Python code to git tag `v2.4.1`, with `THIRD_PARTY_LICENSES.txt` updated to reflect v3 components.
 
 ## What's new in 3.1.0
 
@@ -257,7 +261,7 @@ ocr_tool.py                version 2.4.1 (Python), kept for reference
 
 <h2><img src="docs/headings/h2-credits-en.svg" alt="Credits" width="100%"></h2>
 
-[Tauri](https://tauri.app) · [windows-rs](https://github.com/microsoft/windows-rs) · [serde_json](https://github.com/serde-rs/json) · Windows OCR (`Windows.Media.Ocr`) · [Tajawal](https://fonts.google.com/specimen/Tajawal) font under the SIL Open Font License (`assets/fonts/OFL-Tajawal.txt`). Version 2.4.1 used [Tesseract OCR](https://github.com/tesseract-ocr/tesseract), [Pillow](https://python-pillow.org/), [pytesseract](https://github.com/madmaze/pytesseract), [keyboard](https://github.com/boppreh/keyboard), [pystray](https://github.com/moses-palmer/pystray) and [PyInstaller](https://pyinstaller.org/) (`THIRD_PARTY_LICENSES.txt`).
+[Tauri](https://tauri.app) · [windows-rs](https://github.com/microsoft/windows-rs) · [serde_json](https://github.com/serde-rs/json) · Windows OCR (`Windows.Media.Ocr`) · [Tajawal](https://fonts.google.com/specimen/Tajawal) font under the SIL Open Font License (`v3/core/ui/fonts/OFL-Tajawal.txt`) · `THIRD_PARTY_LICENSES.txt`. Version 2.4.1 (Python) is archived at git tag `v2.4.1`.
 
 <h2><img src="docs/headings/h2-license-en.svg" alt="License" width="100%"></h2>
 
@@ -326,7 +330,7 @@ flowchart RL
 
 <h2><img src="docs/headings/h2-usage-ar.svg" alt="طريقة الاستخدام" width="100%"></h2>
 
-1. شغّل `OCR-Tool-3.1.0-windows.exe`. يستقر في منطقة الإشعارات (قد تحتاج السهم `^` لرؤية الأيقونات المخفية).
+1. شغّل `OCR-Tool-3.2.0-windows.exe`. يستقر في منطقة الإشعارات (قد تحتاج السهم `^` لرؤية الأيقونات المخفية).
 2. اضغط `Ctrl+Shift+X` من أي برنامج.
 3. حدّد بالسحب المنطقة التي فيها النص. `Esc` يلغي.
 4. الصق (`Ctrl+V`) في أي مكان. النص في الحافظة.
@@ -343,7 +347,7 @@ flowchart RL
 
 <h3><img src="docs/headings/h3-prebuilt-ar.svg" alt="الخيار 1: البرنامج الجاهز" width="100%"></h3>
 
-نزّل `OCR-Tool-3.1.0-windows.exe` من [صفحة الإصدارات](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest)، ضعه في أي مجلد وشغّله. لا شيء يُثبَّت أو يُفك ضغطه.
+نزّل `OCR-Tool-3.2.0-windows.exe` من [صفحة الإصدارات](https://github.com/alimwork85-web/Screen-OCR-Tool/releases/latest)، ضعه في أي مجلد وشغّله. لا شيء يُثبَّت أو يُفك ضغطه.
 
 <h3><img src="docs/headings/h3-build-ar.svg" alt="بناء ملف EXE بنفسك" width="100%"></h3>
 
@@ -369,12 +373,11 @@ cargo test
 v3/core/src/main.rs        الجزء الخلفي: الأيقونة والاختصارات ومسار الالتقاط والسجل
 v3/core/src/overlay.rs     طبقة التحديد (Direct2D + DirectComposition لكل شاشة)
 v3/core/src/pill.rs        بطاقة النتيجة العائمة
-v3/core/src/ocr.rs         Windows OCR وترتيب الأسطر المختلطة وبديل Tesseract
+v3/core/src/ocr.rs         Windows OCR وترتيب الأسطر المختلطة واستخراج الجداول وبديل Tesseract
 v3/core/src/translate.rs   الترجمة: Google أولاً ثم Ollama محلياً
 v3/core/src/ai.rs          القراءة الدقيقة بنموذج رؤية محلي في Ollama
 v3/core/src/window.rs      عملية النافذة (Tauri 2 + WebView2)
 v3/core/ui/                صفحة النافذة (HTML وCSS وJS) وخط Tajawal
-ocr_tool.py                الإصدار 2.4.1 (Python) للرجوع إليه
 ```
 
 <h2><img src="docs/headings/h2-trouble-ar.svg" alt="استكشاف الأخطاء" width="100%"></h2>
@@ -406,6 +409,11 @@ ocr_tool.py                الإصدار 2.4.1 (Python) للرجوع إليه
 | بعد 70 ثانية من إغلاق النافذة | انتهت عملية النافذة وعمليات WebView2 |
 
 <h2><img src="docs/headings/h2-new-ar.svg" alt="ما الجديد" width="100%"></h2>
+
+## ما الجديد في الإصدار 3.2.0
+
+- **نسخ النص كجدول:** يكتشف محرك القراءة الجداول متعددة الأعمدة من إحداثيات الكلمات (مع احترام اتجاه العربية وحفظ الخلايا الفارغة) وينسخها بصيغة جاهزة للصق مباشرة كجدول في Excel وWord. يظهر زر **جدول** على البطاقة العائمة عند رصد جدول، ويتوفر زر **نسخ كجدول** دائمًا في النافذة.
+- **تنظيف المستودع والتراخيص:** إزالة ملفات `vendor/tesseract/` غير المستخدمة (~72 MB) وأرشفة كود الإصدار 2.4.1 على الوسم `v2.4.1`، وتحديث `THIRD_PARTY_LICENSES.txt` لمكونات الإصدار 3.
 
 ## ما الجديد في الإصدار 3.1.0
 
@@ -508,7 +516,7 @@ ocr_tool.py                الإصدار 2.4.1 (Python) للرجوع إليه
 
 <h2><img src="docs/headings/h2-credits-ar.svg" alt="الشكر والمصادر" width="100%"></h2>
 
-[Tauri](https://tauri.app) · [windows-rs](https://github.com/microsoft/windows-rs) · [serde_json](https://github.com/serde-rs/json) · Windows OCR (`Windows.Media.Ocr`) · خط [Tajawal](https://fonts.google.com/specimen/Tajawal) برخصة SIL Open Font License (`assets/fonts/OFL-Tajawal.txt`). الإصدار 2.4.1 استخدم [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) و[Pillow](https://python-pillow.org/) و[pytesseract](https://github.com/madmaze/pytesseract) و[keyboard](https://github.com/boppreh/keyboard) و[pystray](https://github.com/moses-palmer/pystray) و[PyInstaller](https://pyinstaller.org/) (`THIRD_PARTY_LICENSES.txt`).
+[Tauri](https://tauri.app) · [windows-rs](https://github.com/microsoft/windows-rs) · [serde_json](https://github.com/serde-rs/json) · Windows OCR (`Windows.Media.Ocr`) · خط [Tajawal](https://fonts.google.com/specimen/Tajawal) برخصة SIL Open Font License (`v3/core/ui/fonts/OFL-Tajawal.txt`) · `THIRD_PARTY_LICENSES.txt`. الإصدار 2.4.1 (Python) محفوظ على الوسم `v2.4.1`.
 
 <h2><img src="docs/headings/h2-license-ar.svg" alt="الترخيص" width="100%"></h2>
 

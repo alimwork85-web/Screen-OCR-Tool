@@ -148,8 +148,176 @@ pub fn tesseract_path() -> Option<PathBuf> {
     )
 }
 
+/// كلمة مقروءة مع مستطيلها بإحداثيات الصورة؛ يُستفاد منها لإعادة بناء الجداول.
+#[derive(Debug, Clone)]
+pub struct OcrWord {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// نتيجة القراءة: النص العادي، وجدول TSV إن رُصدت بنية جدولية متعددة الأعمدة.
+#[derive(Debug, Clone)]
+pub struct Recognized {
+    pub text: String,
+    pub table: Option<String>,
+}
+
+/// يبني جدولًا مفصولًا بعلامات Tab (TSV) من إحداثيات الكلمات إن وُجد صفان وعمودان على الأقل.
+/// يتجاهل الفقرات العادية ذات العمود الواحد، ويحترم اتجاه العربية بوضع العمود الأيمن أولًا.
+pub fn build_table(words: &[OcrWord]) -> Option<String> {
+    let mut heights: Vec<f32> = words
+        .iter()
+        .map(|w| w.height)
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .collect();
+    if heights.len() < 4 {
+        return None;
+    }
+    heights.sort_by(f32::total_cmp);
+    let median_h = heights[heights.len() / 2];
+
+    // 1) تجميع الكلمات في صفوف بصرية حسب منتصفها العمودي
+    let mut by_y: Vec<&OcrWord> = words.iter().collect();
+    by_y.sort_by(|a, b| (a.y + a.height * 0.5).total_cmp(&(b.y + b.height * 0.5)));
+    let mut rows: Vec<(f32, Vec<&OcrWord>)> = Vec::new();
+    let row_tol = median_h * 0.6;
+    for w in by_y {
+        let cy = w.y + w.height * 0.5;
+        if let Some((row_cy, list)) = rows.last_mut()
+            && (cy - *row_cy).abs() <= row_tol
+        {
+            let n = list.len() as f32;
+            *row_cy = (*row_cy * n + cy) / (n + 1.0);
+            list.push(w);
+        } else {
+            rows.push((cy, vec![w]));
+        }
+    }
+    if rows.len() < 2 {
+        return None;
+    }
+
+    // 2) تقسيم كل صف إلى خلايا (مقاطع) عند الفجوات الأفقية الكبيرة
+    let gap_threshold = (median_h * 1.4).max(12.0);
+    let mut row_spans: Vec<Vec<(f32, f32, String)>> = Vec::with_capacity(rows.len());
+    for (_, mut row_words) in rows {
+        row_words.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let mut spans: Vec<(f32, f32, String)> = Vec::new();
+        let mut cur: Vec<&OcrWord> = Vec::new();
+        for w in row_words {
+            if let Some(prev) = cur.last() {
+                let gap = w.x - (prev.x + prev.width);
+                if gap > gap_threshold {
+                    let x0 = cur.first().unwrap().x;
+                    let x1 = cur
+                        .iter()
+                        .map(|c| c.x + c.width)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let pairs: Vec<(String, f32)> =
+                        cur.iter().map(|c| (c.text.clone(), c.x)).collect();
+                    let cell = clean_text(&bidi_run(&pairs));
+                    if !cell.is_empty() {
+                        spans.push((x0, x1, cell));
+                    }
+                    cur.clear();
+                }
+            }
+            cur.push(w);
+        }
+        if !cur.is_empty() {
+            let x0 = cur.first().unwrap().x;
+            let x1 = cur
+                .iter()
+                .map(|c| c.x + c.width)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let pairs: Vec<(String, f32)> = cur.iter().map(|c| (c.text.clone(), c.x)).collect();
+            let cell = clean_text(&bidi_run(&pairs));
+            if !cell.is_empty() {
+                spans.push((x0, x1, cell));
+            }
+        }
+        if !spans.is_empty() {
+            row_spans.push(spans);
+        }
+    }
+
+    // 3) إسقاط المقاطع أفقيًا لتكوين نطاقات الأعمدة
+    let mut intervals: Vec<(f32, f32)> = row_spans
+        .iter()
+        .flat_map(|r| r.iter().map(|(x0, x1, _)| (*x0, *x1)))
+        .collect();
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let pad = median_h * 0.25;
+    let mut bands: Vec<(f32, f32)> = Vec::new();
+    for (x0, x1) in intervals {
+        if let Some(last) = bands.last_mut()
+            && x0 <= last.1 + pad
+        {
+            last.1 = last.1.max(x1);
+        } else {
+            bands.push((x0, x1));
+        }
+    }
+    if bands.len() < 2 {
+        return None;
+    }
+
+    // 4) توزيع كل مقطع على عموده وبناء الشبكة
+    let rtl = words.iter().any(|w| has_arabic(&w.text));
+    let mut grid: Vec<Vec<String>> = Vec::with_capacity(row_spans.len());
+    let mut multi_col_rows = 0usize;
+    for spans in row_spans {
+        let mut cells = vec![String::new(); bands.len()];
+        for (x0, x1, text) in spans {
+            let center = (x0 + x1) * 0.5;
+            let col = bands
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| {
+                    let ov_a = (x1.min(a.1) - x0.max(a.0)).max(0.0);
+                    let ov_b = (x1.min(b.1) - x0.max(b.0)).max(0.0);
+                    ov_a.total_cmp(&ov_b).then_with(|| {
+                        let da = ((a.0 + a.1) * 0.5 - center).abs();
+                        let db = ((b.0 + b.1) * 0.5 - center).abs();
+                        db.total_cmp(&da)
+                    })
+                })
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            if cells[col].is_empty() {
+                cells[col] = text;
+            } else if rtl && has_arabic(&cells[col]) && has_arabic(&text) {
+                cells[col] = format!("{text} {}", cells[col]);
+            } else {
+                cells[col].push(' ');
+                cells[col].push_str(&text);
+            }
+        }
+        if cells.iter().filter(|c| !c.is_empty()).count() >= 2 {
+            multi_col_rows += 1;
+        }
+        if rtl {
+            cells.reverse();
+        }
+        grid.push(cells);
+    }
+    // نحتاج صفّين متعددي الأعمدة على الأقل حتى لا تُعدّ فقرة عادية جدولًا
+    if multi_col_rows < 2 {
+        return None;
+    }
+    Some(
+        grid.into_iter()
+            .map(|row| row.join("\t"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
 /// يقرأ الصورة بلغة tag، أو None إن لم تكن حزمة اللغة مثبّتة.
-fn read_with(bitmap: &SoftwareBitmap, tag: &str) -> Result<Option<String>> {
+fn read_with(bitmap: &SoftwareBitmap, tag: &str) -> Result<Option<(String, Vec<OcrWord>)>> {
     // متغير التجربة يجعل مسار ar-SA يتصرف كأن الحزمة غائبة
     if tag == "ar-SA" && no_arabic_env() {
         return Ok(None);
@@ -162,14 +330,24 @@ fn read_with(bitmap: &SoftwareBitmap, tag: &str) -> Result<Option<String>> {
         .RecognizeAsync(bitmap)?
         .join()?;
     let mut lines = Vec::new();
+    let mut all_words = Vec::new();
     for line in result.Lines()? {
         let mut words = Vec::new();
         for word in line.Words()? {
-            words.push((word.Text()?.to_string_lossy(), word.BoundingRect()?.X));
+            let text = word.Text()?.to_string_lossy();
+            let rect = word.BoundingRect()?;
+            all_words.push(OcrWord {
+                text: text.clone(),
+                x: rect.X,
+                y: rect.Y,
+                width: rect.Width,
+                height: rect.Height,
+            });
+            words.push((text, rect.X));
         }
         lines.push(bidi_run(&words));
     }
-    Ok(Some(lines.join("\n")))
+    Ok(Some((lines.join("\n"), all_words)))
 }
 
 /// يبني BMP 24-بت من BGRA؛ Tesseract لا يقرأ BGRA من الذاكرة، و BMP يرتّب الصفوف من الأسفل للأعلى.
@@ -239,10 +417,10 @@ fn tesseract_read(
     result
 }
 
-/// يقرأ صورة BGRA (مضروبة مسبقًا) ويعيد نصًا نظيفًا.
+/// يقرأ صورة BGRA (مضروبة مسبقًا) ويعيد نصًا نظيفًا وجدولًا إن رُصد.
 /// ar-SA أولًا لأنه وحده يقرأ السطر المختلط؛ وإن لم يظهر حرف عربي نعيد القراءة بـ en-US لأنه أدق في الإنجليزي.
 /// لا تُستدعى من خيط الواجهة: الانتظار (join) يعطّل حلقة الرسائل.
-pub fn recognize(bgra: &[u8], width: u32, height: u32) -> Result<String> {
+pub fn recognize_detailed(bgra: &[u8], width: u32, height: u32) -> Result<Recognized> {
     if width.max(height) > OcrEngine::MaxImageDimension()? {
         return Err(Error::new(
             windows::Win32::Foundation::E_INVALIDARG,
@@ -263,24 +441,42 @@ pub fn recognize(bgra: &[u8], width: u32, height: u32) -> Result<String> {
         && let Some(exe) = tesseract_path()
     {
         match tesseract_read(&exe, bgra, width, height) {
-            Ok(text) => return Ok(clean_text(&text)),
+            Ok(text) => {
+                return Ok(Recognized {
+                    text: clean_text(&text),
+                    table: None,
+                });
+            }
             Err(error) => log!("tesseract: {error}"),
         }
     }
     let arabic = read_with(&bitmap, "ar-SA")?;
-    if arabic.as_deref().is_none_or(|text| !has_arabic(text))
-        && let Some(english) = read_with(&bitmap, "en-US")?.filter(|text| !text.trim().is_empty())
+    if arabic.as_ref().is_none_or(|(text, _)| !has_arabic(text))
+        && let Some((english, words)) =
+            read_with(&bitmap, "en-US")?.filter(|(text, _)| !text.trim().is_empty())
     {
-        return Ok(clean_text(&english));
+        return Ok(Recognized {
+            text: clean_text(&english),
+            table: build_table(&words),
+        });
     }
     match arabic {
-        Some(text) => Ok(clean_text(&text)),
+        Some((text, words)) => Ok(Recognized {
+            text: clean_text(&text),
+            table: build_table(&words),
+        }),
         // مسار إنقاذ غياب ar-SA وen-US معًا يأتي في بند مستقل
         None => Err(Error::new(
             windows::Win32::Foundation::E_FAIL,
             "no Windows OCR language installed",
         )),
     }
+}
+
+/// يقرأ صورة BGRA ويعيد النص النظيف فقط.
+#[cfg(test)]
+pub fn recognize(bgra: &[u8], width: u32, height: u32) -> Result<String> {
+    recognize_detailed(bgra, width, height).map(|r| r.text)
 }
 
 #[cfg(test)]
@@ -346,6 +542,69 @@ mod tests {
         assert_eq!(clean_text("(خصم 15("), "(خصم 15)");
         assert_eq!(clean_text("\u{200F}  a \t  b \n\n c  "), "a b\n\nc");
         assert_eq!(clean_text("(ok) [x]"), "(ok) [x]");
+    }
+
+    fn w(text: &str, x: f32, y: f32, width: f32, height: f32) -> OcrWord {
+        OcrWord {
+            text: text.to_string(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn build_table_extracts_english_table_with_multiword_cells() {
+        let words = vec![
+            w("Item", 10.0, 10.0, 35.0, 16.0),
+            w("Price", 160.0, 10.0, 40.0, 16.0),
+            w("Qty", 290.0, 10.0, 30.0, 16.0),
+            w("Apple", 10.0, 40.0, 42.0, 16.0),
+            w("Pie", 58.0, 40.0, 24.0, 16.0),
+            w("12.50", 162.0, 40.0, 40.0, 16.0),
+            w("3", 295.0, 40.0, 12.0, 16.0),
+            w("Tea", 10.0, 70.0, 28.0, 16.0),
+            w("5.00", 164.0, 70.0, 34.0, 16.0),
+            w("1", 295.0, 70.0, 12.0, 16.0),
+        ];
+        assert_eq!(
+            build_table(&words).as_deref(),
+            Some("Item\tPrice\tQty\nApple Pie\t12.50\t3\nTea\t5.00\t1")
+        );
+    }
+
+    #[test]
+    fn build_table_orders_arabic_columns_rtl_and_keeps_empty_cells() {
+        // على الشاشة: «المنتج» يمينًا، «السعر» وسطًا، «الكمية» يسارًا
+        let words = vec![
+            w("الكمية", 10.0, 10.0, 45.0, 16.0),
+            w("السعر", 150.0, 10.0, 45.0, 16.0),
+            w("المنتج", 300.0, 10.0, 50.0, 16.0),
+            w("2", 20.0, 40.0, 12.0, 16.0),
+            w("100", 155.0, 40.0, 30.0, 16.0),
+            w("قهوة", 305.0, 40.0, 40.0, 16.0),
+            // صف بدون خلية الوسط (السعر فارغ)
+            w("5", 20.0, 70.0, 12.0, 16.0),
+            w("شاي", 310.0, 70.0, 35.0, 16.0),
+        ];
+        assert_eq!(
+            build_table(&words).as_deref(),
+            Some("المنتج\tالسعر\tالكمية\nقهوة\t100\t2\nشاي\t\t5")
+        );
+    }
+
+    #[test]
+    fn build_table_ignores_normal_paragraph() {
+        let words = vec![
+            w("Hello", 10.0, 10.0, 40.0, 16.0),
+            w("world", 56.0, 10.0, 42.0, 16.0),
+            w("from", 104.0, 10.0, 35.0, 16.0),
+            w("this", 10.0, 36.0, 30.0, 16.0),
+            w("paragraph", 46.0, 36.0, 75.0, 16.0),
+            w("text", 127.0, 36.0, 30.0, 16.0),
+        ];
+        assert_eq!(build_table(&words), None);
     }
 
     #[test]

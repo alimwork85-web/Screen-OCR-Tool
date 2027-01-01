@@ -77,6 +77,7 @@ type ClipboardDone = std::result::Result<Option<(u32, u32, Vec<u8>)>, String>;
 /// نتيجة جاهزة للنقل إلى خيط الواجهة: نص أو خطأ، وهل نموذج الرؤية متاح، وأصل القراءة، والترجمة إن طُلبت.
 struct OcrDone {
     result: std::result::Result<String, String>,
+    table: Option<String>,
     ai: bool,
     source: Option<&'static str>,
     translation: Option<TranslationOutcome>,
@@ -400,7 +401,10 @@ fn read_pixels(w: u32, h: u32, pixels: Vec<u8>, translating: bool) {
         *LAST_CROP.lock().unwrap_or_else(|error| error.into_inner()) =
             Some((w, h, Arc::clone(&pixels)));
         let started = Instant::now();
-        let result = ocr::recognize(pixels.as_slice(), w, h).map_err(|error| error.to_string());
+        let (result, table) = match ocr::recognize_detailed(pixels.as_slice(), w, h) {
+            Ok(recognized) => (Ok(recognized.text), recognized.table),
+            Err(error) => (Err(error.to_string()), None),
+        };
         // الترجمة تحتاج نصًا فعليًا، فلا ننتظر الشبكة إن فشلت القراءة أو جاءت فارغة
         let translation = match (&result, translating) {
             (Ok(text), true) if !text.trim().is_empty() => {
@@ -419,6 +423,7 @@ fn read_pixels(w: u32, h: u32, pixels: Vec<u8>, translating: bool) {
         );
         let payload = Box::into_raw(Box::new(OcrDone {
             result,
+            table,
             ai,
             source: None,
             translation,
@@ -456,6 +461,7 @@ fn local_stamp() -> String {
 fn on_ocr_done(done: OcrDone) {
     let OcrDone {
         result,
+        table,
         ai,
         source,
         translation,
@@ -576,6 +582,9 @@ fn on_ocr_done(done: OcrDone) {
     };
     // الواجهة تعرض زر القراءة الدقيقة فقط إن كان النموذج البصري متاحًا مع صورة محفوظة
     event["ai"] = serde_json::json!(ai);
+    if let Some(table) = table {
+        event["table"] = serde_json::json!(table);
+    }
     if let Some(source) = source {
         event["source"] = serde_json::json!(source);
     }
@@ -636,21 +645,63 @@ fn pill_status(
     };
     // لا معنى لإعادة ترجمة ترجمة، ولا لزر ترجمة بلا نص.
     let actions = pill::PillActions {
+        table: event.get("table").and_then(|v| v.as_str()).is_some(),
         translate: !text.is_empty() && !translated,
         open: true,
     };
     (status, kind, actions)
 }
 
-/// نقر البطاقة: الترجمة في خيط، والفتح يغلقها ثم يعرض نافذة النتيجة الأخيرة.
+/// نقر البطاقة: نسخ كجدول، أو الترجمة في خيط، والفتح يغلقها ثم يعرض نافذة النتيجة الأخيرة.
 fn on_pill_click(button: pill::PillButton) {
     match button {
+        pill::PillButton::Table => copy_table_from_pill(),
         pill::PillButton::Translate => translate_from_pill(),
         pill::PillButton::Open => {
             pill::dismiss();
             show_window();
         }
     }
+}
+
+/// ينسخ الجدول المستخرج إلى الحافظة ويحدّث البطاقة في مكانها.
+fn copy_table_from_pill() {
+    let Some((table, translated)) = LAST_RESULT.with(|slot| {
+        let slot = slot.borrow();
+        let event = slot.as_ref()?;
+        let table = event.get("table")?.as_str()?.to_string();
+        Some((table, event.get("translation").is_some()))
+    }) else {
+        return;
+    };
+    let (status, kind) = match copy_to_clipboard(&table) {
+        Ok(()) => (
+            l("نُسخ كجدول", "Copied as table").to_string(),
+            pill::PillKind::Ok,
+        ),
+        Err(error) => (
+            pill::truncate_status(
+                &format!(
+                    "{} {error}",
+                    l(
+                        "تعذّر النسخ إلى الحافظة:",
+                        "Could not copy to the clipboard:"
+                    )
+                ),
+                60,
+            ),
+            pill::PillKind::Error,
+        ),
+    };
+    pill::update(
+        &status,
+        kind,
+        pill::PillActions {
+            table: false,
+            translate: !translated,
+            open: true,
+        },
+    );
 }
 
 /// نفس مسار Alt: ترجمة ثم نسخ، ثم تحديث البطاقة وإرسال الحدث للنافذة من خيط النواة.
@@ -720,6 +771,7 @@ fn on_pill_done(done: PillDone) {
                 l("تُرجم ونُسخ", "Translated and copied").to_string(),
                 pill::PillKind::Ok,
                 pill::PillActions {
+                    table: false,
                     translate: false,
                     open: true,
                 },
@@ -744,6 +796,7 @@ fn on_pill_done(done: PillDone) {
                 ),
                 pill::PillKind::Error,
                 pill::PillActions {
+                    table: false,
                     translate: false,
                     open: true,
                 },
@@ -761,6 +814,7 @@ fn on_pill_done(done: PillDone) {
                 pill::truncate_status(&error, 60),
                 pill::PillKind::Error,
                 pill::PillActions {
+                    table: false,
                     translate: true,
                     open: true,
                 },
@@ -784,6 +838,7 @@ fn on_pill_done(done: PillDone) {
                 ),
                 pill::PillKind::Error,
                 pill::PillActions {
+                    table: false,
                     translate: true,
                     open: true,
                 },
@@ -827,6 +882,7 @@ fn start_ai_read() {
         AI_BUSY.store(false, Ordering::SeqCst);
         let payload = Box::into_raw(Box::new(OcrDone {
             result,
+            table: None,
             ai: true,
             source: Some("ai"),
             translation: None,

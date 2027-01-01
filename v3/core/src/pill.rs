@@ -61,12 +61,14 @@ pub enum PillKind {
 
 #[derive(Clone, Copy, Default)]
 pub struct PillActions {
+    pub table: bool,
     pub translate: bool,
     pub open: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PillButton {
+    Table,
     Translate,
     Open,
 }
@@ -247,16 +249,20 @@ fn layout(
     )?;
     let mut labels = Vec::new();
     for (kind, text) in [
+        (PillButton::Table, "Table"),
         (PillButton::Translate, "Translate"),
         (PillButton::Open, "Open"),
     ] {
         let shown = match (kind, english) {
+            (PillButton::Table, true) => text,
+            (PillButton::Table, false) => "جدول",
             (PillButton::Translate, true) => text,
             (PillButton::Translate, false) => "ترجمة",
             (PillButton::Open, true) => text,
             (PillButton::Open, false) => "فتح",
         };
         let enabled = match kind {
+            PillButton::Table => actions.table,
             PillButton::Translate => actions.translate,
             PillButton::Open => actions.open,
         };

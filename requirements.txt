@@ -1,5 +1,0 @@
-pillow
-pytesseract
-keyboard
-pystray
-pyinstaller

@@ -54,6 +54,9 @@ const TEXT = {
   translating: ["جاري الترجمة", "Translating"],
   translated: ["تُرجم النص ونُسخت الترجمة", "Translated and copied"],
   search: ["بحث", "Search"],
+  copyTable: ["نسخ كجدول", "Copy as table"],
+  tableCopied: ["تم النسخ كجدول", "Copied as table"],
+  noTextCopy: ["لا يوجد نص للنسخ", "No text to copy"],
   translate: ["ترجمة", "Translate"],
   translationLabel: ["الترجمة", "Translation"],
   noTextTranslate: ["لا يوجد نص للترجمة", "No text to translate"],
@@ -68,6 +71,8 @@ const TEXT = {
   autostartError: ["تعذّر تعديل إعداد التشغيل مع Windows", "Could not change the Start with Windows setting"],
 };
 let en = false, history = [], status = ["ready", "info", ""], arabicOcr = true, hasTesseract = false, translationBusy = false;
+// جدول TSV المستخرج من إحداثيات آخر قراءة؛ يُصفَّر عند تعديل النص أو اختيار نتيجة من السجل
+let currentTable = null;
 // مصدر آخر ترجمة معروضة؛ يعاد وسم العنوان عند تبديل اللغة
 let translationSource = "";
 // انتظار الاختصار الجديد: تُعلَّق اختصارات النواة حتى ينتهي الانتظار
@@ -181,6 +186,23 @@ function setText(text) {
 
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+}
+
+// تحويل نص عام إلى جدول TSV (للسجل أو النص المعدّل أو القراءة بلا إحداثيات)
+function textToTable(text) {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  if (lines.some((l) => l.includes("\t"))) return lines.join("\n");
+  if (lines.filter((l) => l.includes("|")).length >= 2) {
+    return lines
+      .filter((l) => !/^[\s|:-]+$/.test(l))
+      .map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()).join("\t"))
+      .join("\n");
+  }
+  if (lines.filter((l) => /\s{2,}/.test(l)).length >= 2) {
+    return lines.map((l) => l.split(/\s{2,}/).join("\t")).join("\n");
+  }
+  return lines.map((l) => l.split(/\s+/).join("\t")).join("\n");
 }
 
 // الترجمة تظهر في عمودها بعد أول ترجمة، والعنوان يذكر مصدرها
@@ -348,6 +370,16 @@ $("ai-read").addEventListener("click", async () => {
 
 $("translate").addEventListener("click", () => translateText($("text").value));
 
+$("copy-table").addEventListener("click", async () => {
+  const raw = $("text").value.trim();
+  if (!raw) return setStatus("noTextCopy", "warn");
+  const tsv = currentTable || textToTable(raw);
+  if (await copy(tsv)) setStatus("tableCopied", "ok");
+  else setStatus("copyError", "error");
+});
+
+$("text").addEventListener("input", () => { currentTable = null; });
+
 $("search").addEventListener("click", () => searchText($("text").value));
 
 $("arabic-install").addEventListener("click", async () => {
@@ -404,6 +436,7 @@ $("history-list").addEventListener("click", async (e) => {
   document.querySelectorAll("#history-list button").forEach((x) => x.removeAttribute("aria-current"));
   b.setAttribute("aria-current", "true");
   const text = history[b.dataset.index][1];
+  currentTable = null;
   setText(text);
   hideTranslation();
   if (await copy(text)) setStatus("copied", "ok");
@@ -498,6 +531,7 @@ listen("core", ({ payload: e }) => {
     return slideInNewest();
   }
   if (e.kind !== "result") return;
+  currentTable = e.table || null;
   setText(e.text || "");
   if (e.text) flashText();
   // نتيجة جديدة بلا ترجمة لا تُبقي ترجمة قديمة معروضة
